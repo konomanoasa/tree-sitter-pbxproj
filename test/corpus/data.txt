@@ -1,0 +1,114 @@
+==================
+Hexadecimal digits cannot pair across a space
+:cst
+==================
+{a=<0 0>;}
+---
+
+0:0  - 0:10   property_list
+0:0  - 0:10     value: dictionary
+0:0  - 0:1        "{"
+0:1  - 0:9        entry
+0:1  - 0:2          key: string
+0:1  - 0:2            string_content `a`
+0:2  - 0:3          "="
+0:3  - 0:8          value: data
+0:3  - 0:4            "<"
+0:4  - 0:5            hex_digits `0`
+0:5  - 0:5            issue: syntax_issue
+0:5  - 0:5              invalid_syntax
+0:5  - 0:5                missing_hex_digit
+0:6  - 0:7            hex_digits `0`
+0:7  - 0:7            issue: syntax_issue
+0:7  - 0:7              invalid_syntax
+0:7  - 0:7                missing_hex_digit
+0:7  - 0:8            ">"
+0:8  - 0:9          ";"
+0:9  - 0:10       "}"
+
+==================
+Empty data and complete bytes separated by tabs and newlines are valid
+==================
+{a=(< >,<Ab	01
+ff>);}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (data)
+        (data
+          (hex_digits)
+          (hex_digits)
+          (hex_digits))))))
+
+==================
+An invalid character ends a digit run and EOF can complete the last byte
+==================
+{a=<aG!1
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (data
+        (hex_digits)
+        issue: (syntax_issue
+          (invalid_syntax
+            (missing_hex_digit)))
+        issue: (syntax_issue
+          (invalid_syntax
+            (invalid_character)))
+        (hex_digits)
+        issue: (syntax_issue
+          (incomplete_syntax
+            (missing_hex_digit)))
+        issue: (syntax_issue
+          (incomplete_syntax
+            (missing_data_close))))
+      issue: (syntax_issue
+        (incomplete_syntax
+          (missing_entry_terminator))))
+    issue: (syntax_issue
+      (incomplete_syntax
+        (missing_dictionary_close)))))
+
+==================
+Comment delimiters are invalid inside data
+==================
+{a=<00/*x*/11>;}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (data
+        (hex_digits)
+        issue: (syntax_issue
+          (invalid_syntax
+            (invalid_character)))
+        (hex_digits)))))
+
+==================
+An entry terminator remains outside unclosed data
+==================
+{a=<0f;}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (data
+        (hex_digits)
+        issue: (syntax_issue
+          (invalid_syntax
+            (missing_data_close)))))))

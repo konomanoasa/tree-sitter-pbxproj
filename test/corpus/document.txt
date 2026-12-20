@@ -1,0 +1,118 @@
+==================
+Whitespace alone leaves an incomplete root
+==================
+   
+---
+
+(property_list
+  issue: (syntax_issue
+    (incomplete_syntax
+      (missing_value))))
+
+==================
+A second top-level value retains its children
+==================
+{} (a)
+---
+
+(property_list
+  value: (dictionary)
+  issue: (syntax_issue
+    (invalid_syntax
+      (unexpected_value
+        (array
+          (string
+            (string_content)))))))
+
+==================
+A stray closer and an invalid root retain distinct issues
+==================
+) <>
+---
+
+(property_list
+  issue: (syntax_issue
+    (invalid_syntax
+      (invalid_character)))
+  issue: (syntax_issue
+    (invalid_syntax
+      (invalid_root
+        (data)))))
+
+==================
+Nested values keep source order and fields
+==================
+{a=(1564,"a,b",<0f bd>,{b=x;});}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (string
+          (string_content))
+        (string
+          (string_content))
+        (data
+          (hex_digits)
+          (hex_digits))
+        (dictionary
+          (entry
+            key: (string
+              (string_content))
+            value: (string
+              (string_content))))))))
+
+==================
+Invalid text and a stray closer both precede the document value
+==================
+# ) {}
+---
+
+(property_list
+  issue: (syntax_issue
+    (invalid_syntax
+      (invalid_character)))
+  issue: (syntax_issue
+    (invalid_syntax
+      (invalid_character)))
+  value: (dictionary))
+
+==================
+A bare number remains a string inside the invalid root
+:cst
+==================
+1564
+---
+
+0:0 - 0:4   property_list
+0:0 - 0:4     issue: syntax_issue
+0:0 - 0:4       invalid_syntax
+0:0 - 0:4         invalid_root
+0:0 - 0:4           string
+0:0 - 0:4             string_content `1564`
+
+==================
+Unknown references and duplicate keys keep their positions without diagnostics
+==================
+{rootObject=Unknown; objects={}; rootObject=Unknown;}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (string
+        (string_content)))
+    (entry
+      key: (string
+        (string_content))
+      value: (dictionary))
+    (entry
+      key: (string
+        (string_content))
+      value: (string
+        (string_content)))))

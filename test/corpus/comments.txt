@@ -1,0 +1,115 @@
+==================
+Header, section, ID and trailing comments keep their owners
+==================
+// !$*UTF8*$!
+{
+  /* Begin PBXGroup section */
+  ABC /* App */ = {isa=PBXGroup;};
+  /* End PBXGroup section */
+  children = (ABC /* App */, /* last */);
+  rootObject = /* project */ ABC /* App */;
+} // end
+---
+
+(property_list
+  (line_comment
+    (comment_text))
+  value: (dictionary
+    (block_comment
+      (comment_text))
+    (entry
+      key: (string
+        (string_content))
+      (block_comment
+        (comment_text))
+      value: (dictionary
+        (entry
+          key: (string
+            (string_content))
+          value: (string
+            (string_content)))))
+    (block_comment
+      (comment_text))
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (string
+          (string_content))
+        (block_comment
+          (comment_text))
+        (block_comment
+          (comment_text))))
+    (entry
+      key: (string
+        (string_content))
+      (block_comment
+        (comment_text))
+      value: (string
+        (string_content))
+      (block_comment
+        (comment_text))))
+  (line_comment
+    (comment_text)))
+
+==================
+Empty and unfinished comments retain only the delimiters present
+:cst
+==================
+//
+/**/{}/*x
+---
+
+0:0 - 1:9   property_list
+0:0 - 0:2     line_comment
+0:0 - 0:2       "//"
+1:0 - 1:4     block_comment
+1:0 - 1:2       "/*"
+1:2 - 1:4       "*/"
+1:4 - 1:6     value: dictionary
+1:4 - 1:5       "{"
+1:5 - 1:6       "}"
+1:6 - 1:9     block_comment
+1:6 - 1:8       "/*"
+1:8 - 1:9       comment_text `x`
+
+==================
+Block comments end at the first closing marker and can follow a quoted key
+==================
+{"a"/* one /* two */=// value
+b;}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      (block_comment
+        (comment_text))
+      (line_comment
+        (comment_text))
+      value: (string
+        (string_content)))))
+
+==================
+Slashes inside a word do not start block comments
+==================
+{a=a/*b*/;}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (string
+        (string_content)
+        issue: (syntax_issue
+          (invalid_syntax
+            (invalid_character)))
+        (string_content)
+        issue: (syntax_issue
+          (invalid_syntax
+            (invalid_character)))
+        (string_content)))))

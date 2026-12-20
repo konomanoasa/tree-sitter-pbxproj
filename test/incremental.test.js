@@ -1,0 +1,292 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import Parser from "tree-sitter";
+import language from "../bindings/node/index.js";
+import { assertIncrementalEqualsFresh } from "./support/parser.js";
+
+function snapshot(node) {
+  return [
+    node.type,
+    node.isNamed,
+    node.isMissing,
+    node.startIndex,
+    node.endIndex,
+    node.startPosition,
+    node.endPosition,
+    node.children.map((child, index) => [
+      node.fieldNameForChild(index),
+      snapshot(child),
+    ]),
+  ];
+}
+
+function point(source, index) {
+  const lines = source.slice(0, index).split("\n");
+  return { row: lines.length - 1, column: lines.at(-1).length };
+}
+
+function checkHistory(initial, edits) {
+  const parser = new Parser();
+  parser.setLanguage(language);
+  let source = initial;
+  let tree = parser.parse(source);
+  for (const { startIndex, deleteCount = 0, insert = "" } of edits) {
+    const oldEndIndex = startIndex + deleteCount;
+    const newEndIndex = startIndex + insert.length;
+    assert.ok(startIndex >= 0 && oldEndIndex <= source.length);
+    const next =
+      source.slice(0, startIndex) + insert + source.slice(oldEndIndex);
+    tree.edit({
+      startIndex,
+      oldEndIndex,
+      newEndIndex,
+      startPosition: point(source, startIndex),
+      oldEndPosition: point(source, oldEndIndex),
+      newEndPosition: point(next, newEndIndex),
+    });
+    tree = parser.parse(next, tree);
+    const fresh = parser.parse(next);
+    assert.equal(fresh.rootNode.hasError, false, JSON.stringify(next));
+    assert.deepEqual(
+      snapshot(tree.rootNode),
+      snapshot(fresh.rootNode),
+      JSON.stringify({ source, next }),
+    );
+    source = next;
+  }
+  return tree.rootNode;
+}
+
+test("a missing value changes outcome when its terminator disappears and returns", () => {
+  checkHistory("{a=1;b=2;}", [
+    { startIndex: 3, deleteCount: 1 },
+    { startIndex: 3, deleteCount: 6 },
+    { startIndex: 3, insert: ";b=2;}" },
+    { startIndex: 3, insert: "1" },
+  ]);
+});
+
+for (const newline of ["\r", "\n", "\r\n"]) {
+  test(`inserting equals after ${JSON.stringify(newline)} turns an unterminated value into the next key`, () => {
+    const initial = `{a="b${newline}2;}`;
+    const root = checkHistory(initial, [
+      { startIndex: initial.indexOf("2"), insert: "=" },
+    ]);
+    const [first, second] = root.descendantsOfType("entry");
+    assert.equal(first.childForFieldName("value"), null);
+    assert.equal(second.childForFieldName("key")?.text, '"b');
+    assert.equal(second.childForFieldName("value")?.text, "2");
+  });
+}
+
+test("closing a multiline value at EOF reverses key recovery across a comment", () => {
+  const open = "{a='b\n/* note */=2;}";
+  const suffix = "';}";
+  const closed = open + suffix;
+  const byte = open.length;
+  const completed = assertIncrementalEqualsFresh(
+    open,
+    [{ byte, deleteBytes: 0, insert: suffix }],
+    closed,
+  );
+  assert.deepEqual(completed.issues, []);
+  const recovered = assertIncrementalEqualsFresh(
+    closed,
+    [{ byte, deleteBytes: suffix.length, insert: "" }],
+    open,
+  );
+  assert.deepEqual(recovered.issues, [
+    ["entry", "incomplete_syntax", "missing_value", 3, 3],
+    ["entry", "incomplete_syntax", "missing_entry_terminator", 3, 3],
+    ["string", "incomplete_syntax", "missing_string_close", 5, 5],
+  ]);
+});
+
+test("closing a string or data after edits changes its lexical boundary", () => {
+  for (const [open, close] of [
+    ["'", "'"],
+    ['"', '"'],
+    ["<", ">"],
+  ]) {
+    checkHistory(`{a=${open}ab`, [
+      { startIndex: 6, insert: close },
+      { startIndex: 5, insert: "!" },
+      { startIndex: 5, deleteCount: 1 },
+      { startIndex: 6, deleteCount: 1 },
+      { startIndex: 6, insert: `c${close};}` },
+    ]);
+  }
+});
+
+for (const source of [
+  '{a=(1564,"a,b",<0f bd>,{b=x;});}',
+  "{ a=(x,; b=2; }",
+  "// !$*UTF8*$!\n{a /* A */ = (b, /* B */); /**/ c;}",
+  "{a='ab\\'cd\\n\\1234\\U0123x'; b=App.swift;}",
+  '{a="x\n=2;\\"y\n"; b=123;}',
+  '{a="abc\n/* marker */=2;}',
+  "{a=// x\u2028abc; b=<0 0>; c=foo//bar;}",
+  "{a=# # =2; #; #=x; b=(#,x,#);}",
+  "{a=b=2; c==<>;;}",
+  "{a=b # =2; # c=,x>; d=_value;}",
+  "({a=x,b)",
+  '({a="x" = 2;},,ab_-c,)',
+  '("x\r\n<ab!c> ,\0, "d")',
+]) {
+  test(`deleting and restoring every character agrees with a fresh parse of ${JSON.stringify(source)}`, () => {
+    const edits = [];
+    for (let startIndex = 0; startIndex < source.length; startIndex++) {
+      edits.push(
+        { startIndex, deleteCount: 1 },
+        { startIndex, insert: source[startIndex] },
+      );
+    }
+    checkHistory(source, edits);
+  });
+}
+
+for (const { name, initial, edits, owner } of [
+  {
+    name: "after a reused extra value",
+    initial: "{} <> ##a b",
+    edits: [
+      { startIndex: 10, deleteCount: 1, insert: "c" },
+      { startIndex: 8, deleteCount: 1 },
+    ],
+    owner: "property_list",
+  },
+  {
+    name: "after a reused array element",
+    initial: "{x=(a,b ##c, d);}",
+    edits: [
+      { startIndex: 13, deleteCount: 1, insert: "e" },
+      { startIndex: 10, deleteCount: 1 },
+    ],
+    owner: "array",
+  },
+]) {
+  test(`detaching an invalid run from its word ${name} isolates the run`, () => {
+    const root = checkHistory(initial, edits);
+    const [run] = root.descendantsOfType("invalid_character");
+    assert.equal(run.text, "##");
+    assert.equal(run.parent?.parent?.parent?.type, owner);
+  });
+}
+
+test("fixed-seed edits across lexical and container boundaries remain deterministic", () => {
+  const initial = '{a=(a,<f0>,"b");x={y=z;};}';
+  const seed = 0x4f50454e;
+  const operations = 200;
+  const alphabet = "ab0F_ <>(){}=\"';,\r\n\0\\/U*#$";
+  let state = seed;
+  function next(limit) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return Math.floor((state / 2 ** 32) * limit);
+  }
+  const edits = [];
+  let length = initial.length;
+  for (let i = 0; i < operations; i++) {
+    const startIndex = next(length + 1);
+    if (startIndex < length && next(2) === 0) {
+      edits.push({ startIndex, deleteCount: 1 });
+      length--;
+    } else {
+      edits.push({ startIndex, insert: alphabet[next(alphabet.length)] });
+      length++;
+    }
+  }
+  checkHistory(initial, edits);
+});
+
+test("UTF-8 byte and UTF-16 code unit edits preserve the same fields and ranges", () => {
+  const before = '{a="😀";b=1;}';
+  const after = '{a="😀";b=;}';
+  const startIndex = before.indexOf("1");
+  const root = checkHistory(before, [{ startIndex, deleteCount: 1 }]);
+  const edited = assertIncrementalEqualsFresh(
+    before,
+    [
+      {
+        byte: Buffer.byteLength(before.slice(0, startIndex)),
+        deleteBytes: 1,
+        insert: "",
+      },
+    ],
+    after,
+  );
+  const nodes = [];
+  function visit(node, parent, field) {
+    const index = nodes.length;
+    nodes.push({
+      kind: node.type,
+      named: node.isNamed,
+      field,
+      parent,
+      start: Buffer.byteLength(after.slice(0, node.startIndex)),
+      end: Buffer.byteLength(after.slice(0, node.endIndex)),
+    });
+    for (const [i, child] of node.children.entries())
+      visit(child, index, node.fieldNameForChild(i) ?? null);
+  }
+  visit(root, null, null);
+  assert.deepEqual(nodes, edited.nodes);
+});
+
+function quotedBytes(...bytes) {
+  return Buffer.concat([
+    Buffer.from('{a="'),
+    Buffer.from(bytes),
+    Buffer.from('";}'),
+  ]);
+}
+
+for (const { name, initial, edit, after, expected } of [
+  {
+    name: "splitting a UTF-8 sequence keeps the following bytes inside the string",
+    initial: '{a="éz";}',
+    edit: { byte: 5, deleteBytes: 1, insert: "" },
+    after: quotedBytes(0xc3, 0x7a),
+    expected: [["string", "invalid_syntax", "invalid_encoding", 4, 5]],
+  },
+  {
+    name: "replacing a UTF-8 continuation byte extends the preceding encoding error",
+    initial: quotedBytes(0xff, 0xc3, 0xa9),
+    edit: { byte: 6, deleteBytes: 1, insert: "a" },
+    after: quotedBytes(0xff, 0xc3, 0x61),
+    expected: [["string", "invalid_syntax", "invalid_encoding", 4, 6]],
+  },
+  {
+    name: "breaking a code point after a Unicode escape marker replaces the missing digits issue",
+    initial: '{a="\\Uéz";}',
+    edit: { byte: 7, deleteBytes: 1, insert: "" },
+    after: quotedBytes(0x5c, 0x55, 0xc3, 0x7a),
+    expected: [["unicode_escape", "invalid_syntax", "invalid_encoding", 6, 7]],
+  },
+  {
+    name: "breaking a Unicode line separator extends the line comment across the old boundary",
+    initial: "//x\u2028{}\n{}",
+    edit: { byte: 5, deleteBytes: 1, insert: "y" },
+    after: Buffer.from([
+      0x2f, 0x2f, 0x78, 0xe2, 0x80, 0x79, 0x7b, 0x7d, 0x0a, 0x7b, 0x7d,
+    ]),
+    expected: [["line_comment", "invalid_syntax", "invalid_encoding", 3, 5]],
+  },
+]) {
+  test(name, () => {
+    const updated = assertIncrementalEqualsFresh(initial, [edit], after);
+    assert.deepEqual(updated.issues, expected);
+  });
+}
+
+test("deleting the entire document restores the root issue at byte zero", () => {
+  const root = checkHistory("", [
+    { startIndex: 0, insert: "{}" },
+    { startIndex: 0, deleteCount: 2 },
+  ]);
+  const issue = root.childForFieldName("issue");
+  assert.ok(issue);
+  assert.equal(issue.type, "syntax_issue");
+  assert.deepEqual([issue.startIndex, issue.endIndex], [0, 0]);
+  assert.equal(issue.firstNamedChild?.type, "incomplete_syntax");
+  assert.equal(issue.firstNamedChild?.firstNamedChild?.type, "missing_value");
+});

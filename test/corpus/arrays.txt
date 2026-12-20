@@ -1,0 +1,211 @@
+==================
+Empty containers remain distinct elements
+==================
+{a=((), {}, <>, "");}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (array)
+        (dictionary)
+        (data)
+        (string)))))
+
+==================
+A missing comma preserves both elements after layout
+==================
+{a=(a /*note*/ b);}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (string
+          (string_content))
+        (block_comment
+          (comment_text))
+        issue: (syntax_issue
+          (invalid_syntax
+            (missing_value_separator)))
+        (string
+          (string_content))))))
+
+==================
+Only leading and repeated commas are unexpected
+:cst
+==================
+{a=(,a,,b,);}
+---
+
+0:0  - 0:13   property_list
+0:0  - 0:13     value: dictionary
+0:0  - 0:1        "{"
+0:1  - 0:12       entry
+0:1  - 0:2          key: string
+0:1  - 0:2            string_content `a`
+0:2  - 0:3          "="
+0:3  - 0:11         value: array
+0:3  - 0:4            "("
+0:4  - 0:5            issue: syntax_issue
+0:4  - 0:5              invalid_syntax
+0:4  - 0:5                unexpected_separator
+0:4  - 0:5                  ","
+0:5  - 0:6            string
+0:5  - 0:6              string_content `a`
+0:6  - 0:7            ","
+0:7  - 0:8            issue: syntax_issue
+0:7  - 0:8              invalid_syntax
+0:7  - 0:8                unexpected_separator
+0:7  - 0:8                  ","
+0:8  - 0:9            string
+0:8  - 0:9              string_content `b`
+0:9  - 0:10           ","
+0:10 - 0:11           ")"
+0:11 - 0:12         ";"
+0:12 - 0:13       "}"
+
+==================
+EOF after a trailing comma leaves no missing array element
+==================
+{a=(a,
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (string
+          (string_content))
+        issue: (syntax_issue
+          (incomplete_syntax
+            (missing_array_close))))
+      issue: (syntax_issue
+        (incomplete_syntax
+          (missing_entry_terminator))))
+    issue: (syntax_issue
+      (incomplete_syntax
+        (missing_dictionary_close)))))
+
+==================
+A closing parenthesis belongs to the array around an unfinished dictionary
+==================
+{a=({a=b;);}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (dictionary
+          (entry
+            key: (string
+              (string_content))
+            value: (string
+              (string_content)))
+          issue: (syntax_issue
+            (invalid_syntax
+              (missing_dictionary_close))))))))
+
+==================
+The array keeps its comma across an unfinished entry and dictionary
+:cst
+==================
+{a=({a=x,b);}
+---
+
+0:0  - 0:13   property_list
+0:0  - 0:13     value: dictionary
+0:0  - 0:1        "{"
+0:1  - 0:12       entry
+0:1  - 0:2          key: string
+0:1  - 0:2            string_content `a`
+0:2  - 0:3          "="
+0:3  - 0:11         value: array
+0:3  - 0:4            "("
+0:4  - 0:8            dictionary
+0:4  - 0:5              "{"
+0:5  - 0:8              entry
+0:5  - 0:6                key: string
+0:5  - 0:6                  string_content `a`
+0:6  - 0:7                "="
+0:7  - 0:8                value: string
+0:7  - 0:8                  string_content `x`
+0:8  - 0:8                issue: syntax_issue
+0:8  - 0:8                  invalid_syntax
+0:8  - 0:8                    missing_entry_terminator
+0:8  - 0:8              issue: syntax_issue
+0:8  - 0:8                invalid_syntax
+0:8  - 0:8                  missing_dictionary_close
+0:8  - 0:9            ","
+0:9  - 0:10           string
+0:9  - 0:10             string_content `b`
+0:10 - 0:11           ")"
+0:11 - 0:12         ";"
+0:12 - 0:13       "}"
+
+==================
+A comma establishes an element position for otherwise isolated invalid text
+==================
+{a=((#),(#,x),(x,#));}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (array
+          issue: (syntax_issue
+            (invalid_syntax
+              (invalid_character))))
+        (array
+          (string
+            issue: (syntax_issue
+              (invalid_syntax
+                (invalid_character))))
+          (string
+            (string_content)))
+        (array
+          (string
+            (string_content))
+          (string
+            issue: (syntax_issue
+              (invalid_syntax
+                (invalid_character)))))))))
+
+==================
+Unowned delimiters after invalid text do not split an array element at the root
+==================
+(a,# = ; b)
+---
+
+(property_list
+  issue: (syntax_issue
+    (invalid_syntax
+      (invalid_root
+        (array
+          (string
+            (string_content))
+          issue: (syntax_issue
+            (invalid_syntax
+              (invalid_character)))
+          issue: (syntax_issue
+            (invalid_syntax
+              (invalid_character)))
+          issue: (syntax_issue
+            (invalid_syntax
+              (invalid_character)))
+          (string
+            (string_content)))))))

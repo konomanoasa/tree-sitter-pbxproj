@@ -1,0 +1,181 @@
+==================
+Build setting keys and paths keep all bare punctuation
+==================
+{PRODUCT_NAME=$SRCROOT/App-v1.0:Main; name=a//b;}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (string
+        (string_content)))
+    (entry
+      key: (string
+        (string_content))
+      value: (string
+        (string_content)))))
+
+==================
+Single and double quotes retain Unicode, opposite quotes and newlines
+==================
+{a=('日本"語',"$(SRCROOT)
+'file'",'');}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (string
+          (string_content))
+        (string
+          (string_content))
+        (string)))))
+
+==================
+An invalid run between bare characters stays inside one value
+==================
+{a=abc#日本_-123;}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (string
+        (string_content)
+        issue: (syntax_issue
+          (invalid_syntax
+            (invalid_character)))
+        (string_content)))))
+
+==================
+Numeric escapes keep their markers and leave excess digits in the text
+:cst
+==================
+{a='\1234\U12345\n';}
+---
+
+0:0  - 0:21   property_list
+0:0  - 0:21     value: dictionary
+0:0  - 0:1        "{"
+0:1  - 0:20       entry
+0:1  - 0:2          key: string
+0:1  - 0:2            string_content `a`
+0:2  - 0:3          "="
+0:3  - 0:19         value: string
+0:3  - 0:4            "'"
+0:4  - 0:8            octal_escape
+0:4  - 0:5              "\\"
+0:5  - 0:8              octal_digits `123`
+0:8  - 0:9            string_content `4`
+0:9  - 0:15           unicode_escape
+0:9  - 0:11             "\\U"
+0:11 - 0:15             hex_digits `1234`
+0:15 - 0:16           string_content `5`
+0:16 - 0:18           escape_sequence `\\n`
+0:18 - 0:19           "'"
+0:19 - 0:20         ";"
+0:20 - 0:21       "}"
+
+==================
+Escaped quotes and escaped line breaks remain part of the string
+==================
+{a="a\"b\
+c\q\\\0\U1x";}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (string
+        (string_content)
+        (escape_sequence)
+        (string_content)
+        (escape_sequence)
+        (string_content)
+        (escape_sequence)
+        (escape_sequence)
+        (octal_escape
+          (octal_digits))
+        (unicode_escape
+          (hex_digits))
+        (string_content)))))
+
+==================
+A Unicode escape without digits leaves the next character untouched
+==================
+{a="\Ux";}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (string
+        (unicode_escape
+          issue: (syntax_issue
+            (invalid_syntax
+              (missing_unicode_digits))))
+        (string_content)))))
+
+==================
+A final backslash precedes the missing escape character and closing quote
+:cst
+==================
+{a="\
+---
+
+0:0 - 0:5   property_list
+0:0 - 0:5     value: dictionary
+0:0 - 0:1       "{"
+0:1 - 0:5       entry
+0:1 - 0:2         key: string
+0:1 - 0:2           string_content `a`
+0:2 - 0:3         "="
+0:3 - 0:5         value: string
+0:3 - 0:4           "\""
+0:4 - 0:5           "\\"
+0:5 - 0:5           issue: syntax_issue
+0:5 - 0:5             incomplete_syntax
+0:5 - 0:5               missing_escape_character
+0:5 - 0:5           issue: syntax_issue
+0:5 - 0:5             incomplete_syntax
+0:5 - 0:5               missing_string_close
+0:5 - 0:5         issue: syntax_issue
+0:5 - 0:5           incomplete_syntax
+0:5 - 0:5             missing_entry_terminator
+0:5 - 0:5       issue: syntax_issue
+0:5 - 0:5         incomplete_syntax
+0:5 - 0:5           missing_dictionary_close
+
+==================
+A string recovered at a newline keeps its closing quote incomplete
+==================
+{a="abc
+; b=2;}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (string
+        (string_content)
+        issue: (syntax_issue
+          (incomplete_syntax
+            (missing_string_close)))))
+    (entry
+      key: (string
+        (string_content))
+      value: (string
+        (string_content)))))
