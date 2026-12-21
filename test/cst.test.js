@@ -203,6 +203,25 @@ for (const [prefix, owner] of [
   });
 }
 
+test("undecodable input alone does not establish a non-dictionary root", () => {
+  const expected = [
+    ["property_list", "invalid_syntax", "invalid_encoding", 0, 1],
+    ["property_list", "incomplete_syntax", "missing_value", 1, 1],
+  ];
+  const tree = parse(Buffer.from([0xff]));
+  assert.equal(tree.hasError, false, tree.cst);
+  assert.deepEqual(tree.issues, expected);
+  const parser = new Parser();
+  parser.setLanguage(language);
+  for (const source of ["\uD800", "\uDC00"]) {
+    assert.deepEqual(utf16Issues(parser.parse(source).rootNode), expected);
+  }
+  assert.deepEqual(parse(Buffer.from([0xff, 0x61])).issues, [
+    ["property_list", "invalid_syntax", "invalid_root", 0, 2],
+    ["string", "invalid_syntax", "invalid_encoding", 0, 1],
+  ]);
+});
+
 function utf16Issues(root) {
   return root.descendantsOfType("syntax_issue").map((issue) => {
     const outcome = issue.firstNamedChild;
@@ -256,6 +275,14 @@ for (const { name, source, expected } of [
     name: "the gap between entries",
     source: "{a=1; \uDC00\uD800 b=2;}",
     expected: [["dictionary", "invalid_syntax", "invalid_encoding", 6, 8]],
+  },
+  {
+    name: "the gap after a string recovered at a newline",
+    source: '{a="b\n; \uDC00}',
+    expected: [
+      ["string", "incomplete_syntax", "missing_string_close", 5, 5],
+      ["dictionary", "invalid_syntax", "invalid_encoding", 8, 9],
+    ],
   },
 ]) {
   test(`UTF-16 lone surrogates in ${name} are decoding failures`, () => {

@@ -1,5 +1,12 @@
 #include "tokens.h"
+#include "tree_sitter/alloc.h"
 #include "tree_sitter/parser.h"
+
+typedef uint8_t QuoteMask;
+
+static QuoteMask quote_bit(int32_t delimiter) {
+  return delimiter == '\'' ? 1 : 2;
+}
 
 static void advance(TSLexer *lexer) {
   lexer->advance(lexer, false);
@@ -232,19 +239,20 @@ static bool stopped(const Lookahead *probe) {
       lexer->lookahead == probe->delimiter);
 }
 
-static void step(Lookahead *probe) {
+static int32_t step(Lookahead *probe) {
   probe->escaped = !probe->escaped && probe->lexer->lookahead == '\\';
-  advance(probe->lexer);
+  return read_char(probe->lexer);
 }
 
-static bool isolated_errors(Lookahead *probe) {
+static unsigned bare_kind(Lookahead *probe) {
+  unsigned kind = INVALID_ENCODING;
   while (!stopped(probe)) {
     const unsigned token = bare(probe->lexer->lookahead);
-    if (token == WORD) return false;
+    if (token == WORD) return WORD;
     if (token == TOKEN_COUNT) break;
-    step(probe);
+    if (step(probe) != -1) kind = INVALID_BARE;
   }
-  return true;
+  return kind;
 }
 
 static unsigned comment_start(TSLexer *lexer) {
@@ -287,7 +295,7 @@ static bool follows_equals(Lookahead *probe, const bool *valid) {
     const int32_t c = skip_spacing(probe, valid);
     if (stopped(probe)) return false;
     if (c == '=') return true;
-    if (c == '/' || boundary(c) || !isolated_errors(probe)) return false;
+    if (c == '/' || boundary(c) || bare_kind(probe) == WORD) return false;
   }
 }
 
@@ -295,13 +303,17 @@ static bool find_close(
   TSLexer *lexer,
   int32_t delimiter,
   const bool *valid,
+  QuoteMask unclosed,
   bool *recovered_key
 ) {
+  const bool known = (unclosed & quote_bit(delimiter)) != 0;
+  if (known && !recovered_key) return false;
   Lookahead probe = {lexer, delimiter, false};
   while (!stopped(&probe)) {
     const int32_t c = lexer->lookahead;
     if (recovered_key && !probe.escaped && (c == '\r' || c == '\n')) {
       *recovered_key = follows_equals(&probe, valid);
+      if (known) return false;
       recovered_key = NULL;
     } else {
       step(&probe);
@@ -310,38 +322,52 @@ static bool find_close(
   return !lexer->eof(lexer);
 }
 
-enum KeyMatch { NO_KEY, CONFIRMED_KEY, RECOVERED_KEY };
-
-static enum KeyMatch
-match_key(TSLexer *lexer, int32_t first, const bool *valid) {
+static bool match_key(
+  TSLexer *lexer,
+  int32_t first,
+  const bool *valid,
+  QuoteMask *unclosed
+) {
   Lookahead probe = {lexer, 0, false};
   if (quote(first)) {
     advance(lexer);
     bool recovered_key = false;
-    if (!find_close(lexer, first, valid, &recovered_key))
-      return recovered_key ? RECOVERED_KEY : NO_KEY;
+    if (!find_close(lexer, first, valid, *unclosed, &recovered_key)) {
+      if (recovered_key) *unclosed |= quote_bit(first);
+      return recovered_key;
+    }
     advance(lexer);
   } else {
-    if (boundary(first) || (first != '/' && isolated_errors(&probe)))
-      return NO_KEY;
+    if (boundary(first) || (first != '/' && bare_kind(&probe) != WORD))
+      return false;
     while (!lexer->eof(lexer) && bare(lexer->lookahead) != TOKEN_COUNT)
       advance(lexer);
   }
-  return follows_equals(&probe, valid) ? CONFIRMED_KEY : NO_KEY;
+  return follows_equals(&probe, valid);
 }
 
-static bool gap_error(Lookahead *probe, const bool *valid) {
+static bool
+gap_error(Lookahead *probe, const bool *valid, QuoteMask *unclosed) {
   TSLexer *lexer = probe->lexer;
   const int32_t next = skip_spacing(probe, valid);
-  if (valid[MISSING_KEY]) return next != '=';
+  if (valid[INVALID_MISSING_KEY]) return next != '=';
   if (valid[LEADING_COMMA]) return next != ',';
   if (valid[EXTRA_EQUALS] && next == '=') return true;
   if (!valid[INCOMPLETE_MISSING_VALUE] && !valid[EXTRA_COMMA]) return true;
   if ((next != '/' && lexer->eof(lexer)) || !starts_value(next)) return false;
-  return !valid[ENTRY_VALUE_START] || match_key(lexer, next, valid) == NO_KEY;
+  return !valid[ENTRY_VALUE_START] || !match_key(lexer, next, valid, unclosed);
 }
 
-static bool scan_structure(TSLexer *lexer, const bool *valid, int32_t c) {
+#define MISSING(part, incomplete) \
+  ((incomplete) ? INCOMPLETE_MISSING_##part : INVALID_MISSING_##part)
+
+static bool scan_structure(
+  TSLexer *lexer,
+  const bool *valid,
+  int32_t c,
+  QuoteMask *unclosed
+) {
+  const bool recovered = *unclosed != 0;
   const unsigned stray = stray_delimiter(c, valid);
   if (stray != TOKEN_COUNT) return take(lexer, stray);
   lexer->mark_end(lexer);
@@ -350,55 +376,64 @@ static bool scan_structure(TSLexer *lexer, const bool *valid, int32_t c) {
     if (kind != WORD) return take(lexer, kind);
   }
   Lookahead probe = {lexer, 0, false};
-  const bool isolated =
-    bare(c) != WORD && !boundary(c) && isolated_errors(&probe);
-  if (isolated && valid[GAP_ERROR_START] && gap_error(&probe, valid))
-    return finish(lexer, GAP_ERROR_START);
+  unsigned kind = bare(c);
+  if (kind == INVALID_BARE || kind == INVALID_ENCODING)
+    kind = bare_kind(&probe);
+  const bool isolated = kind == INVALID_BARE || kind == INVALID_ENCODING;
+  if (isolated && valid[GAP_ERROR_START]) {
+    bool root =
+      valid[INCOMPLETE_MISSING_VALUE] && !valid[INVALID_MISSING_VALUE];
+    if (
+      (root && kind == INVALID_ENCODING) || gap_error(&probe, valid, unclosed)
+    )
+      return finish(lexer, GAP_ERROR_START);
+  }
   if (valid[INVALID_MISSING_KEY_SEPARATOR]) {
     if (c == '=') return false;
-    if (starts_value(c) && match_key(lexer, c, valid) == NO_KEY)
-      return finish(lexer, INVALID_MISSING_KEY_SEPARATOR);
+    if (starts_value(c) && !match_key(lexer, c, valid, unclosed))
+      return finish(lexer, MISSING(KEY_SEPARATOR, recovered));
   }
   if (valid[INVALID_MISSING_ENTRY_TERMINATOR])
-    return c != ';' && finish(lexer, INVALID_MISSING_ENTRY_TERMINATOR);
-  if (valid[INCOMPLETE_MISSING_ENTRY_TERMINATOR])
-    return finish(lexer, INCOMPLETE_MISSING_ENTRY_TERMINATOR);
+    return c != ';' && finish(lexer, MISSING(ENTRY_TERMINATOR, recovered));
   if (c == '=' && valid[EXTRA_EQUALS]) return take(lexer, EXTRA_EQUALS);
-  if (valid[INVALID_MISSING_VALUE] && !starts_value(c))
-    return finish(lexer, INVALID_MISSING_VALUE);
   if (valid[ENTRY_VALUE_START] && starts_value(c)) {
-    if (!isolated && valid[INVALID_MISSING_VALUE]) {
-      const enum KeyMatch key = match_key(lexer, c, valid);
-      if (key == RECOVERED_KEY) return finish(lexer, INCOMPLETE_MISSING_VALUE);
-      if (key == CONFIRMED_KEY) return finish(lexer, INVALID_MISSING_VALUE);
-    }
-    return finish(lexer, ENTRY_VALUE_START);
+    if (
+      isolated ||
+      !valid[INVALID_MISSING_VALUE] ||
+      !match_key(lexer, c, valid, unclosed)
+    )
+      return finish(lexer, ENTRY_VALUE_START);
   }
-  if (c == '=' && valid[MISSING_KEY]) return finish(lexer, MISSING_KEY);
+  if (valid[INVALID_MISSING_VALUE])
+    return finish(lexer, MISSING(VALUE, *unclosed));
+  if (c == '=' && valid[INVALID_MISSING_KEY])
+    return finish(lexer, MISSING(KEY, recovered));
   if (c == ';' && valid[EXTRA_SEMICOLON]) return take(lexer, EXTRA_SEMICOLON);
   if (c == ',' && valid[LEADING_COMMA]) return take(lexer, LEADING_COMMA);
   if (c == ',' && valid[EXTRA_COMMA]) return take(lexer, EXTRA_COMMA);
   if (valid[INVALID_MISSING_DICTIONARY_CLOSE] && (c == ')' || c == ','))
-    return finish(lexer, INVALID_MISSING_DICTIONARY_CLOSE);
+    return finish(lexer, MISSING(DICTIONARY_CLOSE, recovered));
   if (valid[INVALID_MISSING_ARRAY_CLOSE] && (c == '}' || c == ';'))
-    return finish(lexer, INVALID_MISSING_ARRAY_CLOSE);
+    return finish(lexer, MISSING(ARRAY_CLOSE, recovered));
   if (!starts_value(c)) return false;
-  if (valid[MISSING_VALUE_SEPARATOR])
-    return finish(lexer, MISSING_VALUE_SEPARATOR);
+  if (valid[INVALID_MISSING_VALUE_SEPARATOR])
+    return finish(lexer, MISSING(VALUE_SEPARATOR, recovered));
   if (quote(c)) {
     const unsigned open = c == '\'' ? SINGLE_OPEN : DOUBLE_OPEN;
-    const unsigned unclosed =
+    const unsigned unclosed_open =
       c == '\'' ? UNCLOSED_SINGLE_OPEN : UNCLOSED_DOUBLE_OPEN;
-    if (!valid[open] && !valid[unclosed]) return false;
+    if (!valid[open] && !valid[unclosed_open]) return false;
     advance(lexer);
     lexer->mark_end(lexer);
-    const bool closed = find_close(lexer, c, valid, NULL);
-    return finish(lexer, closed ? open : unclosed);
+    if (find_close(lexer, c, valid, *unclosed, NULL))
+      return finish(lexer, open);
+    *unclosed |= quote_bit(c);
+    return finish(lexer, unclosed_open);
   }
   return !boundary(c) && valid[BARE_START] && finish(lexer, BARE_START);
 }
 
-static bool scan_token(TSLexer *lexer, const bool *valid) {
+static bool scan_token(TSLexer *lexer, const bool *valid, QuoteMask *unclosed) {
   const int32_t c = lexer->lookahead;
   const bool eof = lexer->eof(lexer);
   if (valid[BARE_END] && (eof || layout(c) || boundary(c)))
@@ -422,17 +457,11 @@ static bool scan_token(TSLexer *lexer, const bool *valid) {
     return read_char(lexer) == -1 && encoding_error(lexer);
   }
   if (valid[INVALID_MISSING_HEX_DIGIT])
-    return emit_boundary(
-      lexer,
-      eof ? INCOMPLETE_MISSING_HEX_DIGIT : INVALID_MISSING_HEX_DIGIT
-    );
+    return emit_boundary(lexer, MISSING(HEX_DIGIT, eof || *unclosed));
   if (valid[HEX_DIGITS]) {
     if (c == '>') return false;
     if (!eof && !boundary(c)) return scan_run(lexer, valid, data);
-    return emit_boundary(
-      lexer,
-      eof ? INCOMPLETE_MISSING_DATA_CLOSE : INVALID_MISSING_DATA_CLOSE
-    );
+    return emit_boundary(lexer, MISSING(DATA_CLOSE, eof || *unclosed));
   }
   if (layout(c) && valid[LAYOUT]) {
     do {
@@ -452,41 +481,43 @@ static bool scan_token(TSLexer *lexer, const bool *valid) {
     }
     return false;
   }
-  return scan_structure(lexer, valid, c);
-}
-
-static bool scan(TSLexer *lexer, const bool *valid) {
-  return !valid[ERROR_SENTINEL] &&
-    scan_token(lexer, valid) &&
-    valid[lexer->result_symbol];
+  return scan_structure(lexer, valid, c, unclosed);
 }
 
 void *tree_sitter_pbxproj_external_scanner_create(void) {
-  return NULL;
+  return ts_calloc(1, sizeof(QuoteMask));
 }
 void tree_sitter_pbxproj_external_scanner_destroy(void *payload) {
-  (void)payload;
+  ts_free(payload);
 }
 unsigned
 tree_sitter_pbxproj_external_scanner_serialize(void *payload, char *buffer) {
-  (void)payload;
-  (void)buffer;
-  return 0;
+  const QuoteMask *unclosed = payload;
+  if (!unclosed || !*unclosed) return 0;
+  buffer[0] = (char)*unclosed;
+  return 1;
 }
 void tree_sitter_pbxproj_external_scanner_deserialize(
   void *payload,
   const char *buffer,
   unsigned length
 ) {
-  (void)payload;
-  (void)buffer;
-  (void)length;
+  QuoteMask *unclosed = payload;
+  if (unclosed) *unclosed = length == 1 ? (QuoteMask)buffer[0] : 0;
 }
 bool tree_sitter_pbxproj_external_scanner_scan(
   void *payload,
   TSLexer *lexer,
   const bool *valid_symbols
 ) {
-  (void)payload;
-  return scan(lexer, valid_symbols);
+  QuoteMask *unclosed = payload;
+  if (!unclosed || valid_symbols[ERROR_SENTINEL]) return false;
+  QuoteMask next = *unclosed;
+  if (
+    !scan_token(lexer, valid_symbols, &next) ||
+    !valid_symbols[lexer->result_symbol]
+  )
+    return false;
+  *unclosed = next;
+  return true;
 }

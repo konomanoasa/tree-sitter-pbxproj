@@ -55,22 +55,64 @@ init_mock_lexer(struct MockLexer *mock, const int32_t *input, size_t length) {
 
 #include "../src/scanner.c"
 
-static void test_stateless_lifecycle_and_serialization(void) {
+static bool scan(TSLexer *lexer, const bool *valid) {
+  QuoteMask unclosed = 0;
+  return tree_sitter_pbxproj_external_scanner_scan(&unclosed, lexer, valid);
+}
+
+static void test_restored_quote_state_avoids_repeated_searches_to_eof(void) {
   enum { SENTINEL_BYTE = 0x5a };
+  const int32_t input[] =
+    {'"', 'a', '\n', '\\', '"', 'b', '\n', '=', '\'', 'x', '\''};
+  struct MockLexer mock;
+  bool valid[TOKEN_COUNT] = {false};
   void *scanner = tree_sitter_pbxproj_external_scanner_create();
-  assert(scanner == NULL);
+  assert(scanner != NULL);
   char buffer[TREE_SITTER_SERIALIZATION_BUFFER_SIZE];
   memset(buffer, SENTINEL_BYTE, sizeof(buffer));
-  assert(tree_sitter_pbxproj_external_scanner_serialize(scanner, buffer) == 0);
-  for (size_t index = 0; index < sizeof(buffer); index += 1) {
-    assert(buffer[index] == SENTINEL_BYTE);
-  }
-  tree_sitter_pbxproj_external_scanner_deserialize(scanner, NULL, 0);
-  tree_sitter_pbxproj_external_scanner_deserialize(
-    scanner,
-    buffer,
-    sizeof(buffer)
+  valid[DOUBLE_OPEN] = true;
+  init_mock_lexer(&mock, input, COUNT(input));
+  assert(
+    !tree_sitter_pbxproj_external_scanner_scan(scanner, &mock.lexer, valid)
   );
+  assert(tree_sitter_pbxproj_external_scanner_serialize(scanner, buffer) == 0);
+  valid[UNCLOSED_DOUBLE_OPEN] = true;
+  init_mock_lexer(&mock, input, COUNT(input));
+  assert(
+    tree_sitter_pbxproj_external_scanner_scan(scanner, &mock.lexer, valid)
+  );
+  assert(mock.lexer.result_symbol == UNCLOSED_DOUBLE_OPEN);
+  assert(mock.mark == 1 && mock.offset == COUNT(input));
+  assert(tree_sitter_pbxproj_external_scanner_serialize(scanner, buffer) == 1);
+  for (size_t index = 1; index < sizeof(buffer); index += 1)
+    assert(buffer[index] == SENTINEL_BYTE);
+  tree_sitter_pbxproj_external_scanner_deserialize(scanner, NULL, 0);
+  assert(tree_sitter_pbxproj_external_scanner_serialize(scanner, buffer) == 0);
+  tree_sitter_pbxproj_external_scanner_deserialize(scanner, buffer, 1);
+
+  bool entry[TOKEN_COUNT] = {false};
+  entry[ENTRY_VALUE_START] = entry[INVALID_MISSING_VALUE] = true;
+  entry[INCOMPLETE_MISSING_VALUE] = true;
+  init_mock_lexer(&mock, input + 4, COUNT(input) - 4);
+  assert(
+    tree_sitter_pbxproj_external_scanner_scan(scanner, &mock.lexer, entry)
+  );
+  assert(mock.lexer.result_symbol == INCOMPLETE_MISSING_VALUE);
+  assert(mock.mark == 0 && mock.offset == 4);
+
+  init_mock_lexer(&mock, input + 4, COUNT(input) - 4);
+  assert(
+    tree_sitter_pbxproj_external_scanner_scan(scanner, &mock.lexer, valid)
+  );
+  assert(mock.lexer.result_symbol == UNCLOSED_DOUBLE_OPEN);
+  assert(mock.mark == 1 && mock.offset == 2);
+  valid[SINGLE_OPEN] = valid[UNCLOSED_SINGLE_OPEN] = true;
+  init_mock_lexer(&mock, input + 8, COUNT(input) - 8);
+  assert(
+    tree_sitter_pbxproj_external_scanner_scan(scanner, &mock.lexer, valid)
+  );
+  assert(mock.lexer.result_symbol == SINGLE_OPEN);
+  assert(mock.mark == 1 && mock.offset == 3);
   tree_sitter_pbxproj_external_scanner_destroy(scanner);
 }
 
@@ -130,7 +172,8 @@ static void test_invalid_prefix_lookahead_leaves_the_run_for_its_owner(void) {
   const int32_t attached[] = {-1, '#', 'x'};
   struct MockLexer mock;
   bool valid[TOKEN_COUNT] = {false};
-  valid[GAP_ERROR_START] = valid[BARE_START] = valid[MISSING_KEY] = true;
+  valid[GAP_ERROR_START] = valid[BARE_START] = valid[INVALID_MISSING_KEY] =
+    true;
   init_mock_lexer(&mock, isolated, COUNT(isolated));
   assert(scan(&mock.lexer, valid));
   assert(mock.lexer.result_symbol == GAP_ERROR_START);
@@ -244,7 +287,7 @@ test_surrogate_units_pair_into_one_character_or_fail_decoding(void) {
 }
 
 int main(void) {
-  test_stateless_lifecycle_and_serialization();
+  test_restored_quote_state_avoids_repeated_searches_to_eof();
   test_missing_value_leaves_terminator_for_entry();
   test_eof_emits_only_expected_missing_parts();
   test_lookahead_excludes_the_next_quoted_key();

@@ -226,6 +226,14 @@
           "named": true
         },
         {
+          "type": "missing_key",
+          "named": true
+        },
+        {
+          "type": "missing_key_separator",
+          "named": true
+        },
+        {
           "type": "missing_string_close",
           "named": true
         },
@@ -235,6 +243,10 @@
         },
         {
           "type": "missing_value",
+          "named": true
+        },
+        {
+          "type": "missing_value_separator",
           "named": true
         }
       ]

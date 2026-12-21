@@ -38,6 +38,30 @@ A missing comma preserves both elements after layout
           (string_content))))))
 
 ==================
+A line break in an unclosed string leaves the next comma incomplete
+==================
+{a=("b
+c);}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (string
+          (string_content)
+          issue: (syntax_issue
+            (incomplete_syntax
+              (missing_string_close))))
+        issue: (syntax_issue
+          (incomplete_syntax
+            (missing_value_separator)))
+        (string
+          (string_content))))))
+
+==================
 Only leading and repeated commas are unexpected
 :cst
 ==================

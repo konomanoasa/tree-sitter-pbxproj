@@ -104,6 +104,30 @@ A key recovered at a line break leaves the preceding value and terminator incomp
 1:3 - 1:4       "}"
 
 ==================
+A line break in an unclosed value leaves the entry terminator incomplete
+==================
+{a="b
+c;}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (string
+        (string_content)
+        issue: (syntax_issue
+          (incomplete_syntax
+            (missing_string_close))))
+      issue: (syntax_issue
+        (incomplete_syntax
+          (missing_entry_terminator))))
+    (entry
+      key: (string
+        (string_content)))))
+
+==================
 Missing and nonstring keys keep their values
 ==================
 {=x; <01>=y;}

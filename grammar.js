@@ -48,6 +48,9 @@ for (const part of [
   "hex_digit",
   "unicode_digits",
   "entry_terminator",
+  "key",
+  "key_separator",
+  "value_separator",
   "data_close",
   "dictionary_close",
   "array_close",
@@ -57,16 +60,8 @@ for (const part of [
   }
 }
 
-tokenIssue(
-  "invalid_missing_key_separator",
-  "missing_key_separator",
-  "invalid_syntax",
-);
 for (const name of ["missing_string_close", "missing_escape_character"]) {
   tokenIssue(`incomplete_${name}`, name, "incomplete_syntax");
-}
-for (const name of ["missing_key", "missing_value_separator"]) {
-  tokenIssue(name, name, "invalid_syntax");
 }
 for (const [name, symbol] of [
   ["leading_comma", ","],
@@ -151,14 +146,10 @@ for (const nested of [false, true]) {
           $._entry_value_start,
           field("value", value($, dictionaryContext)),
           repeat(entrySpacing($)),
-          entryEnd($),
         ),
-        seq(issue($, "invalid_missing_value"), entryEnd($)),
-        seq(
-          issue($, "incomplete_missing_value"),
-          issue($, "incomplete_missing_entry_terminator"),
-        ),
+        missing($, "value"),
       ),
+      entryEnd($),
     );
   rules[name("entry")] = ($) =>
     choice(
@@ -167,13 +158,10 @@ for (const nested of [false, true]) {
         repeat(entrySpacing($)),
         choice(
           entryEnd($),
-          seq(
-            choice("=", issue($, "invalid_missing_key_separator")),
-            $[name("entry_tail")],
-          ),
+          seq(choice("=", missing($, "key_separator")), $[name("entry_tail")]),
         ),
       ),
-      seq(issue($, "missing_key"), "=", $[name("entry_tail")]),
+      seq(missing($, "key"), "=", $[name("entry_tail")]),
     );
   rules[name("dictionary")] = ($) =>
     seq(
@@ -204,9 +192,7 @@ for (const nested of [false, true]) {
       optional(
         seq(
           item,
-          repeat(
-            seq(choice(separator, issue($, "missing_value_separator")), item),
-          ),
+          repeat(seq(choice(separator, missing($, "value_separator")), item)),
           optional(separator),
         ),
       ),

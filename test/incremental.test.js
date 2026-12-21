@@ -79,28 +79,89 @@ for (const newline of ["\r", "\n", "\r\n"]) {
   });
 }
 
-test("closing a multiline value at EOF reverses key recovery across a comment", () => {
-  const open = "{a='b\n/* note */=2;}";
-  const suffix = "';}";
-  const closed = open + suffix;
-  const byte = open.length;
-  const completed = assertIncrementalEqualsFresh(
-    open,
-    [{ byte, deleteBytes: 0, insert: suffix }],
-    closed,
-  );
-  assert.deepEqual(completed.issues, []);
-  const recovered = assertIncrementalEqualsFresh(
-    closed,
-    [{ byte, deleteBytes: suffix.length, insert: "" }],
-    open,
-  );
-  assert.deepEqual(recovered.issues, [
-    ["entry", "incomplete_syntax", "missing_value", 3, 3],
-    ["entry", "incomplete_syntax", "missing_entry_terminator", 3, 3],
-    ["string", "incomplete_syntax", "missing_string_close", 5, 5],
-  ]);
-});
+for (const { name, open, suffix, before, after } of [
+  {
+    name: "reverses key recovery across a comment",
+    open: "{a='b\n/* note */=2;}",
+    suffix: "';}",
+    before: [
+      ["entry", "incomplete_syntax", "missing_value", 3, 3],
+      ["entry", "incomplete_syntax", "missing_entry_terminator", 3, 3],
+      ["string", "incomplete_syntax", "missing_string_close", 5, 5],
+    ],
+    after: [],
+  },
+  {
+    name: "moves an isolated invalid character out of the value position",
+    open: '{a=# "b\n=2;}',
+    suffix: '";}',
+    before: [
+      ["string", "invalid_syntax", "invalid_character", 3, 4],
+      ["entry", "incomplete_syntax", "missing_entry_terminator", 5, 5],
+      ["string", "incomplete_syntax", "missing_string_close", 7, 7],
+    ],
+    after: [["entry", "invalid_syntax", "invalid_character", 3, 4]],
+  },
+  {
+    name: "changes the required separator after a key but leaves it missing",
+    open: '{a "b\n=2;}',
+    suffix: '";}',
+    before: [
+      ["entry", "invalid_syntax", "missing_entry_terminator", 3, 3],
+      ["string", "incomplete_syntax", "missing_string_close", 5, 5],
+    ],
+    after: [["entry", "invalid_syntax", "missing_key_separator", 3, 3]],
+  },
+  {
+    name: "absorbs incomplete entries, nested containers and data",
+    open: '{a="b\n; c=; =x; d y; e=(z q; f=<0; g=({h=1,2);}',
+    suffix: '";}',
+    before: [
+      ["string", "incomplete_syntax", "missing_string_close", 5, 5],
+      ["entry", "incomplete_syntax", "missing_value", 10, 10],
+      ["entry", "incomplete_syntax", "missing_key", 12, 12],
+      ["entry", "incomplete_syntax", "missing_key_separator", 18, 18],
+      ["array", "incomplete_syntax", "missing_value_separator", 26, 26],
+      ["array", "incomplete_syntax", "missing_array_close", 27, 27],
+      ["data", "incomplete_syntax", "missing_hex_digit", 33, 33],
+      ["data", "incomplete_syntax", "missing_data_close", 33, 33],
+      ["entry", "incomplete_syntax", "missing_entry_terminator", 42, 42],
+      ["dictionary", "incomplete_syntax", "missing_dictionary_close", 42, 42],
+    ],
+    after: [],
+  },
+  {
+    name: "preserves an earlier missing semicolon and missing escape digits",
+    open: "{a=x \"b\n; c='\\U';}",
+    suffix: '";}',
+    before: [
+      ["entry", "invalid_syntax", "missing_entry_terminator", 5, 5],
+      ["string", "incomplete_syntax", "missing_string_close", 7, 7],
+      ["unicode_escape", "invalid_syntax", "missing_unicode_digits", 15, 15],
+    ],
+    after: [
+      ["entry", "invalid_syntax", "missing_entry_terminator", 5, 5],
+      ["unicode_escape", "invalid_syntax", "missing_unicode_digits", 15, 15],
+    ],
+  },
+]) {
+  test(`closing a multiline string at EOF ${name}`, () => {
+    const closed = open + suffix;
+    const byte = Buffer.byteLength(open);
+    const completed = assertIncrementalEqualsFresh(
+      open,
+      [{ byte, deleteBytes: 0, insert: suffix }],
+      closed,
+    );
+    assert.deepEqual(completed.issues, after);
+    const recovered = assertIncrementalEqualsFresh(
+      closed,
+      [{ byte, deleteBytes: suffix.length, insert: "" }],
+      open,
+    );
+    assert.deepEqual(recovered.issues, before);
+  });
+}
 
 test("closing a string or data after edits changes its lexical boundary", () => {
   for (const [open, close] of [
@@ -125,6 +186,8 @@ for (const source of [
   "{a='ab\\'cd\\n\\1234\\U0123x'; b=App.swift;}",
   '{a="x\n=2;\\"y\n"; b=123;}',
   '{a="abc\n/* marker */=2;}',
+  '{a="b\n; c=d=2; e=\\"f\n; g=x y;}',
+  "{a='b\r\n; c=\"d\n; =x; e=\\'f\n;}",
   "{a=// x\u2028abc; b=<0 0>; c=foo//bar;}",
   "{a=# # =2; #; #=x; b=(#,x,#);}",
   "{a=b=2; c==<>;;}",
