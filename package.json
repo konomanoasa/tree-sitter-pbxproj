@@ -1,6 +1,6 @@
 {
   "name": "@konomanoasa/tree-sitter-pbxproj",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Tree-sitter grammar for pbxproj.",
   "license": "MIT",
   "repository": "git+https://github.com/konomanoasa/tree-sitter-pbxproj.git",
