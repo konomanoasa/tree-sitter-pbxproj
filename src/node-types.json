@@ -3,6 +3,20 @@
     "type": "array",
     "named": true,
     "fields": {
+      "discarded": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "data",
+            "named": true
+          },
+          {
+            "type": "dictionary",
+            "named": true
+          }
+        ]
+      },
       "issue": {
         "multiple": true,
         "required": false,

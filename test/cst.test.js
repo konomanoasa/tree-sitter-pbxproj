@@ -222,6 +222,58 @@ test("undecodable input alone does not establish a non-dictionary root", () => {
   ]);
 });
 
+test("an invalid character keeps the root position beside a decoding failure", () => {
+  const tree = parse(Buffer.from([0x23, 0x20, 0xff]));
+  assert.equal(tree.hasError, false, tree.cst);
+  assert.deepEqual(tree.issues, [
+    ["property_list", "invalid_syntax", "invalid_root", 0, 1],
+    ["string", "invalid_syntax", "invalid_character", 0, 1],
+    ["property_list", "invalid_syntax", "invalid_encoding", 2, 3],
+  ]);
+});
+
+test("digits next to a decoding failure in data do not also miss a digit", () => {
+  const source = Buffer.concat([
+    Buffer.from("{a=<1"),
+    Buffer.from([0xff]),
+    Buffer.from("2 3>;}"),
+  ]);
+  const tree = parse(source);
+  assert.equal(tree.hasError, false, tree.cst);
+  assert.deepEqual(tree.issues, [
+    ["data", "invalid_syntax", "invalid_encoding", 5, 6],
+    ["data", "invalid_syntax", "missing_hex_digit", 9, 9],
+  ]);
+});
+
+for (const [name, source] of [
+  ["a complete entry", "{a=1;}"],
+  ["an entry without a terminator", "{a=1"],
+  ["a comment before a stray delimiter", "{/*\uD800*/ > a=1;}"],
+  ["an escape before a decoding failure", '{a="\\U\uD800";b="\\Ux\uD800";}'],
+  ["nested containers with missing parts", "{a=({b=(1 2;},#"],
+  ["a non-dictionary root", "(1 2"],
+]) {
+  test(`field lookup returns only direct children in ${name}`, () => {
+    const parser = new Parser();
+    parser.setLanguage(language);
+    const nodes = [parser.parse(source).rootNode];
+    for (const node of nodes) {
+      for (const field of ["issue", "key", "value"]) {
+        const direct = node.children.find(
+          (_, index) => node.fieldNameForChild(index) === field,
+        );
+        assert.equal(
+          node.childForFieldName(field)?.id,
+          direct?.id,
+          `${node.type}.${field}`,
+        );
+      }
+      nodes.push(...node.children);
+    }
+  });
+}
+
 function utf16Issues(root) {
   return root.descendantsOfType("syntax_issue").map((issue) => {
     const outcome = issue.firstNamedChild;

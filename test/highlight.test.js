@@ -174,6 +174,24 @@ const finalCaptureCases = [
     ],
   },
   {
+    name: "a discarded dictionary keeps its key, data digits and trailing comment highlighted",
+    source: "{a=({b=<0 /*t*/);}",
+    captures: [
+      [0, 1, "punctuation.bracket"],
+      [1, 2, "property"],
+      [2, 3, "punctuation.delimiter"],
+      [3, 5, "punctuation.bracket"],
+      [5, 6, "property"],
+      [6, 7, "punctuation.delimiter"],
+      [7, 8, "punctuation.bracket"],
+      [8, 9, "string.special"],
+      [10, 15, "comment"],
+      [15, 16, "punctuation.bracket"],
+      [16, 17, "punctuation.delimiter"],
+      [17, 18, "punctuation.bracket"],
+    ],
+  },
+  {
     name: "a missing value leaves its delimiters and space intact",
     source: "{a= ;}",
     captures: [

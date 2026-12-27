@@ -112,3 +112,36 @@ An entry terminator remains outside unclosed data
         issue: (syntax_issue
           (invalid_syntax
             (missing_data_close)))))))
+
+==================
+Digits after a split byte or a comment keep unfinished array data invalid
+==================
+{a=((<0 12),(<00/*x*/11));}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (array
+          (data
+            (hex_digits)
+            issue: (syntax_issue
+              (invalid_syntax
+                (missing_hex_digit)))
+            (hex_digits)
+            issue: (syntax_issue
+              (invalid_syntax
+                (missing_data_close)))))
+        (array
+          (data
+            (hex_digits)
+            issue: (syntax_issue
+              (invalid_syntax
+                (invalid_character)))
+            (hex_digits)
+            issue: (syntax_issue
+              (invalid_syntax
+                (missing_data_close)))))))))

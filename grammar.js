@@ -21,6 +21,8 @@ const tokens = [
   "data_space",
   "hex_digits",
   "odd_hex_digits",
+  "partial_hex_digits",
+  "discard_end",
 ];
 const rules = {};
 
@@ -86,7 +88,7 @@ defineIssue("extra_value", "unexpected_value", "invalid_syntax", ($) =>
   value($, "root"),
 );
 defineIssue("invalid_root", "invalid_root", "invalid_syntax", ($) =>
-  choice($.string, $.data, alias($._array, $.array)),
+  choice($.string, $.data, $.array),
 );
 for (const context of ["bare", "data"]) {
   tokenIssue(`invalid_${context}`, "invalid_character", "invalid_syntax");
@@ -100,8 +102,21 @@ function missing($, part) {
   );
 }
 
-function spacing($, ...extras) {
-  return choice($._spacing, ...extras.map((id) => issue($, id)));
+// Direct issues never share a repeat with nodes that own an `issue` field.
+function gap($, name, nodes = "_spacing") {
+  return seq(optional($[nodes]), repeat($[`_${name}_gap_issue`]));
+}
+
+function defineGap(name, issues, nodes = "_spacing") {
+  rules[`_${name}_gap_issue`] = ($) =>
+    seq(
+      choice(
+        issue($, "stray_data_close"),
+        $._invalid_run,
+        ...issues.map((id) => issue($, id)),
+      ),
+      optional($[nodes]),
+    );
 }
 
 function close($, kind, nested) {
@@ -115,7 +130,7 @@ function close($, kind, nested) {
 function nonString($, context) {
   const container = (kind) => {
     const nested = context !== "root" && kind !== context;
-    return alias($[nested ? `_nested_${kind}` : `_${kind}`], $[kind]);
+    return nested ? alias($[`nested_${kind}`], $[kind]) : $[kind];
   };
   return choice($.data, container("array"), container("dictionary"));
 }
@@ -128,24 +143,51 @@ function entryEnd($) {
   return choice(";", missing($, "entry_terminator"));
 }
 
+function unfinishedValue($, role) {
+  return choice(
+    seq(field(role, alias($.discarded_data, $.data)), optional($._spacing)),
+    field(role, alias($.discarded_dictionary, $.dictionary)),
+  );
+}
+
+const documentIssues = [
+  "stray_array_delimiter",
+  "stray_dictionary_delimiter",
+  "stray_equals",
+];
+defineGap("document", documentIssues);
+defineGap("trailing", [...documentIssues, "extra_value"]);
+
 for (const nested of [false, true]) {
-  const prefix = nested ? "_nested" : "";
-  const name = (kind) => `${prefix}_${kind}`;
-  const invalidKey = nested ? "nested_invalid_key" : "invalid_key";
+  const name = (part) => (nested ? `nested_${part}` : part);
+  const invalidKey = name("invalid_key");
   const dictionaryContext = nested ? "both" : "dictionary";
-  const entrySpacing = ($, ...extras) =>
-    spacing($, ...(nested ? [] : ["stray_array_delimiter"]), ...extras);
+  const entryIssues = nested ? [] : ["stray_array_delimiter"];
+  const arrayIssues = [
+    "stray_equals",
+    ...(nested ? [] : ["stray_dictionary_delimiter"]),
+  ];
+  defineGap(name("entry"), entryIssues);
+  defineGap(name("entry_value"), [...entryIssues, "extra_equals"]);
+  defineGap(
+    name("dictionary"),
+    [...entryIssues, "extra_semicolon"],
+    `_${name("dictionary_items")}`,
+  );
+  defineGap(name("array"), arrayIssues);
+  defineGap(name("array_open"), [...arrayIssues, "leading_comma"]);
+  defineGap(name("separator"), [...arrayIssues, "extra_comma"]);
   defineIssue(invalidKey, "invalid_key", "invalid_syntax", ($) =>
     nonString($, dictionaryContext),
   );
-  rules[name("entry_tail")] = ($) =>
+  rules[`_${name("entry_tail")}`] = ($) =>
     seq(
-      repeat(entrySpacing($, "extra_equals")),
+      gap($, name("entry_value")),
       choice(
         seq(
           $._entry_value_start,
           field("value", value($, dictionaryContext)),
-          repeat(entrySpacing($)),
+          gap($, name("entry")),
         ),
         missing($, "value"),
       ),
@@ -155,50 +197,52 @@ for (const nested of [false, true]) {
     choice(
       seq(
         choice(field("key", $.string), issue($, invalidKey)),
-        repeat(entrySpacing($)),
+        gap($, name("entry")),
         choice(
           entryEnd($),
-          seq(choice("=", missing($, "key_separator")), $[name("entry_tail")]),
+          seq(
+            choice("=", missing($, "key_separator")),
+            $[`_${name("entry_tail")}`],
+          ),
         ),
       ),
-      seq(missing($, "key"), "=", $[name("entry_tail")]),
+      seq(missing($, "key"), "=", $[`_${name("entry_tail")}`]),
+    );
+  rules[`_${name("dictionary_items")}`] = ($) =>
+    repeat1(
+      choice($._space, nested ? alias($.nested_entry, $.entry) : $.entry),
     );
   rules[name("dictionary")] = ($) =>
     seq(
       "{",
-      repeat(
-        choice(
-          entrySpacing($, "extra_semicolon"),
-          alias($[name("entry")], $.entry),
-        ),
-      ),
+      gap($, name("dictionary"), `_${name("dictionary_items")}`),
       close($, "dictionary", nested),
     );
-  rules[name("array")] = ($) => {
-    const element = value($, nested ? "both" : "array");
-    const between = spacing(
-      $,
-      "stray_equals",
-      ...(nested ? [] : ["stray_dictionary_delimiter"]),
-    );
-    const item = seq(element, repeat(between));
-    const separator = seq(
-      ",",
-      repeat(choice(between, issue($, "extra_comma"))),
-    );
-    return seq(
-      "(",
-      repeat(choice(between, issue($, "leading_comma"))),
-      optional(
+  const element = `_${name("element")}`;
+  rules[element] = ($) => value($, nested ? "both" : "array");
+  const item = ($) => seq($[element], gap($, name("array")));
+  const separator = `_${name("separator")}`;
+  rules[separator] = ($) => seq(",", gap($, name("separator")));
+  rules[`_${name("next_item")}`] = ($) =>
+    seq(choice($[separator], missing($, "value_separator")), item($));
+  const items = ($) => seq(item($), repeat($[`_${name("next_item")}`]));
+  rules[`_${name("array_start")}`] = ($) =>
+    seq("(", gap($, name("array_open")));
+  rules[name("array")] = ($) =>
+    seq(
+      $[`_${name("array_start")}`],
+      choice(
         seq(
-          item,
-          repeat(seq(choice(separator, missing($, "value_separator")), item)),
-          optional(separator),
+          optional(seq(items($), optional($[separator]))),
+          close($, "array", nested),
+        ),
+        seq(
+          optional(seq(items($), $[separator])),
+          unfinishedValue($, "discarded"),
+          ")",
         ),
       ),
-      close($, "array", nested),
     );
-  };
 }
 
 const quotes = [
@@ -207,7 +251,22 @@ const quotes = [
 ];
 for (const [name] of quotes) {
   for (const prefix of ["", "unclosed_"]) {
-    tokens.push(`${prefix}${name}_open`, `${prefix}${name}_text`);
+    const kind = `${prefix}${name}`;
+    tokens.push(`${kind}_open`, `${kind}_text`);
+    rules[`_${kind}_parts`] = ($) =>
+      repeat1(
+        choice(
+          alias($[`_${kind}_text`], $.string_content),
+          alias($._escape_sequence, $.escape_sequence),
+          $.octal_escape,
+          $.unicode_escape,
+        ),
+      );
+    rules[`_${kind}_issue_part`] = ($) =>
+      seq(
+        choice(issue($, "invalid_encoding"), $._incomplete_escape),
+        optional($[`_${kind}_parts`]),
+      );
   }
 }
 
@@ -215,13 +274,8 @@ function quoted($, name, quote) {
   const body = (prefix) =>
     seq(
       alias($[`_${prefix}${name}_open`], quote),
-      repeat(
-        choice(
-          alias($[`_${prefix}${name}_text`], $.string_content),
-          $._escape,
-          issue($, "invalid_encoding"),
-        ),
-      ),
+      optional($[`_${prefix}${name}_parts`]),
+      repeat($[`_${prefix}${name}_issue_part`]),
     );
   return choice(
     seq(body(""), quote),
@@ -234,26 +288,16 @@ export default grammar({
   extras: () => [],
   externals: ($) => [...tokens.map((name) => $[`_${name}`]), $._error_sentinel],
   rules: {
-    property_list: ($) => {
-      const gap = repeat(
-        spacing(
-          $,
-          "stray_array_delimiter",
-          "stray_dictionary_delimiter",
-          "stray_equals",
-        ),
-      );
-      return seq(
-        gap,
+    property_list: ($) =>
+      seq(
+        gap($, "document"),
         choice(
-          field("value", alias($._dictionary, $.dictionary)),
+          field("value", $.dictionary),
           issue($, "invalid_root"),
           issue($, "incomplete_missing_value"),
         ),
-        gap,
-        repeat(seq(issue($, "extra_value"), gap)),
-      );
-    },
+        gap($, "trailing"),
+      ),
     line_comment: ($) =>
       seq(
         alias($._line_start, "//"),
@@ -276,14 +320,40 @@ export default grammar({
         ),
         choice(alias($._block_end, "*/"), $._block_eof),
       ),
-    _spacing: ($) =>
-      choice(
-        $._layout,
-        $.line_comment,
-        $.block_comment,
-        issue($, "stray_data_close"),
-        seq($._gap_error_start, repeat1($._bare_error), $._bare_end),
+    _space: ($) => choice($._layout, $.line_comment, $.block_comment),
+    _spacing: ($) => repeat1($._space),
+    discarded_dictionary: ($) =>
+      seq(
+        "{",
+        optional($._nested_dictionary_items),
+        choice($._discard_end, alias($.discarded_entry, $.entry)),
       ),
+    discarded_entry: ($) =>
+      seq(
+        field("key", $.string),
+        optional($._spacing),
+        choice(
+          $._discard_end,
+          seq("=", optional($._spacing), $._discarded_entry_value),
+        ),
+      ),
+    _discarded_entry_value: ($) =>
+      choice(
+        $._discard_end,
+        seq(
+          $._entry_value_start,
+          choice(
+            unfinishedValue($, "value"),
+            seq(
+              field("value", value($, "both")),
+              optional($._spacing),
+              $._discard_end,
+            ),
+          ),
+        ),
+      ),
+    _invalid_run: ($) =>
+      seq($._gap_error_start, repeat1($._bare_error), $._bare_end),
     _bare_error: ($) =>
       choice(issue($, "invalid_bare"), issue($, "invalid_encoding")),
     string: ($) =>
@@ -295,17 +365,12 @@ export default grammar({
         ),
         ...quotes.map(([name, quote]) => quoted($, name, quote)),
       ),
-    _escape: ($) =>
-      choice(
-        alias($._escape_sequence, $.escape_sequence),
-        $.octal_escape,
-        $.unicode_escape,
-        seq(
-          alias($._backslash, "\\"),
-          choice(
-            issue($, "incomplete_missing_escape_character"),
-            issue($, "invalid_encoding"),
-          ),
+    _incomplete_escape: ($) =>
+      seq(
+        alias($._backslash, "\\"),
+        choice(
+          issue($, "incomplete_missing_escape_character"),
+          issue($, "invalid_encoding"),
         ),
       ),
     octal_escape: ($) =>
@@ -319,23 +384,40 @@ export default grammar({
           issue($, "invalid_encoding"),
         ),
       ),
+    _data_bytes: ($) =>
+      repeat1(choice(alias($._hex_digits, $.hex_digits), $._data_space)),
+    _data_start: ($) => seq("<", optional($._data_bytes)),
+    discarded_data: ($) =>
+      seq(
+        $._data_start,
+        optional(alias($._odd_hex_digits, $.hex_digits)),
+        $._discard_end,
+      ),
     data: ($) =>
       seq(
-        "<",
+        $._data_start,
         repeat(
-          choice(
-            alias($._hex_digits, $.hex_digits),
-            seq(
-              alias($._odd_hex_digits, $.hex_digits),
-              missing($, "hex_digit"),
+          seq(
+            choice(
+              $._odd_digits,
+              seq(
+                $._gap_error_start,
+                choice(issue($, "invalid_data"), $._partial_digits),
+              ),
             ),
-            $._data_space,
-            issue($, "invalid_data"),
-            issue($, "invalid_encoding"),
+            optional($._data_bytes),
           ),
         ),
         choice(">", missing($, "data_close")),
       ),
+    // A decoding failure leaves the digit count of its neighbors open.
+    _partial_digits: ($) =>
+      seq(
+        issue($, "invalid_encoding"),
+        optional(alias($._partial_hex_digits, $.hex_digits)),
+      ),
+    _odd_digits: ($) =>
+      seq(alias($._odd_hex_digits, $.hex_digits), missing($, "hex_digit")),
     ...rules,
   },
 });

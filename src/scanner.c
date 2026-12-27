@@ -114,13 +114,18 @@ static unsigned failure(int32_t c) {
 
 static bool
 end_run(TSLexer *lexer, unsigned (*classify)(int32_t), unsigned token) {
-  bool odd = true;
+  bool odd = token == HEX_DIGITS;
   for (;;) {
     lexer->mark_end(lexer);
-    if (lexer->eof(lexer) || classify(read_char(lexer)) != token) break;
-    odd = !odd;
+    if (lexer->eof(lexer)) break;
+    const unsigned next = classify(read_char(lexer));
+    if (next != token) {
+      odd = odd && next != INVALID_ENCODING;
+      break;
+    }
+    if (token == HEX_DIGITS) odd = !odd;
   }
-  lexer->result_symbol = token == HEX_DIGITS && odd ? ODD_HEX_DIGITS : token;
+  lexer->result_symbol = odd ? ODD_HEX_DIGITS : token;
   return true;
 }
 
@@ -346,11 +351,20 @@ static bool match_key(
   return follows_equals(&probe, valid);
 }
 
+static bool root_follows(Lookahead *probe, const bool *valid) {
+  for (;;) {
+    const int32_t c = skip_spacing(probe, valid);
+    if (c == '/') return true;
+    if (stopped(probe)) return false;
+    if (boundary(c) || bare_kind(probe) != INVALID_ENCODING) return true;
+  }
+}
+
 static bool
 gap_error(Lookahead *probe, const bool *valid, QuoteMask *unclosed) {
   TSLexer *lexer = probe->lexer;
   const int32_t next = skip_spacing(probe, valid);
-  if (valid[INVALID_MISSING_KEY]) return next != '=';
+  if (valid[EXTRA_SEMICOLON]) return next != '=';
   if (valid[LEADING_COMMA]) return next != ',';
   if (valid[EXTRA_EQUALS] && next == '=') return true;
   if (!valid[INCOMPLETE_MISSING_VALUE] && !valid[EXTRA_COMMA]) return true;
@@ -371,7 +385,7 @@ static bool scan_structure(
   const unsigned stray = stray_delimiter(c, valid);
   if (stray != TOKEN_COUNT) return take(lexer, stray);
   lexer->mark_end(lexer);
-  if (c == '/' && (valid[LINE_START] || valid[BLOCK_START])) {
+  if (c == '/') {
     const unsigned kind = comment_start(lexer);
     if (kind != WORD) return take(lexer, kind);
   }
@@ -381,12 +395,16 @@ static bool scan_structure(
     kind = bare_kind(&probe);
   const bool isolated = kind == INVALID_BARE || kind == INVALID_ENCODING;
   if (isolated && valid[GAP_ERROR_START]) {
-    bool root =
+    const bool root =
       valid[INCOMPLETE_MISSING_VALUE] && !valid[INVALID_MISSING_VALUE];
     if (
-      (root && kind == INVALID_ENCODING) || gap_error(&probe, valid, unclosed)
+      root ? kind == INVALID_ENCODING || root_follows(&probe, valid)
+           : gap_error(&probe, valid, unclosed)
     )
       return finish(lexer, GAP_ERROR_START);
+  } else if (isolated && valid[INCOMPLETE_MISSING_ARRAY_CLOSE]) {
+    // A reused subtree hid the gap that decides this run.
+    return false;
   }
   if (valid[INVALID_MISSING_KEY_SEPARATOR]) {
     if (c == '=') return false;
@@ -406,7 +424,7 @@ static bool scan_structure(
   }
   if (valid[INVALID_MISSING_VALUE])
     return finish(lexer, MISSING(VALUE, *unclosed));
-  if (c == '=' && valid[INVALID_MISSING_KEY])
+  if (c == '=' && valid[EXTRA_SEMICOLON])
     return finish(lexer, MISSING(KEY, recovered));
   if (c == ';' && valid[EXTRA_SEMICOLON]) return take(lexer, EXTRA_SEMICOLON);
   if (c == ',' && valid[LEADING_COMMA]) return take(lexer, LEADING_COMMA);
@@ -433,6 +451,16 @@ static bool scan_structure(
   return !boundary(c) && valid[BARE_START] && finish(lexer, BARE_START);
 }
 
+static bool
+data_boundary(TSLexer *lexer, const bool *valid, unsigned fallback) {
+  // A comment belongs to the parent only if layout leads to the array close.
+  lexer->mark_end(lexer);
+  Lookahead probe = {lexer, 0, false};
+  if (valid[DISCARD_END] && skip_spacing(&probe, valid) == ')')
+    return finish(lexer, DISCARD_END);
+  return finish(lexer, fallback);
+}
+
 static bool scan_token(TSLexer *lexer, const bool *valid, QuoteMask *unclosed) {
   const int32_t c = lexer->lookahead;
   const bool eof = lexer->eof(lexer);
@@ -456,14 +484,23 @@ static bool scan_token(TSLexer *lexer, const bool *valid, QuoteMask *unclosed) {
     if (eof) return emit_boundary(lexer, INCOMPLETE_MISSING_ESCAPE_CHARACTER);
     return read_char(lexer) == -1 && encoding_error(lexer);
   }
+  if (valid[DISCARD_END] && c == ')') return emit_boundary(lexer, DISCARD_END);
   if (valid[INVALID_MISSING_HEX_DIGIT])
-    return emit_boundary(lexer, MISSING(HEX_DIGIT, eof || *unclosed));
+    return data_boundary(lexer, valid, MISSING(HEX_DIGIT, eof || *unclosed));
+  if (valid[INVALID_DATA]) return !eof && scan_run(lexer, valid, data);
   if (valid[HEX_DIGITS]) {
     if (c == '>') return false;
-    if (!eof && !boundary(c)) return scan_run(lexer, valid, data);
-    return emit_boundary(lexer, MISSING(DATA_CLOSE, eof || *unclosed));
+    if (hex(c) && valid[PARTIAL_HEX_DIGITS]) {
+      scan_run(lexer, valid, data);
+      lexer->result_symbol = PARTIAL_HEX_DIGITS;
+      return true;
+    }
+    if (eof || boundary(c))
+      return emit_boundary(lexer, MISSING(DATA_CLOSE, eof || *unclosed));
+    if (hex(c) || data_space(c)) return scan_run(lexer, valid, data);
+    return data_boundary(lexer, valid, GAP_ERROR_START);
   }
-  if (layout(c) && valid[LAYOUT]) {
+  if (layout(c)) {
     do {
       advance(lexer);
     } while (layout(lexer->lookahead));

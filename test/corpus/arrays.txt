@@ -120,9 +120,40 @@ EOF after a trailing comma leaves no missing array element
         (missing_dictionary_close)))))
 
 ==================
-A closing parenthesis belongs to the array around an unfinished dictionary
+A discarded dictionary keeps the final key, equals sign and value before the array closes
+:cst
 ==================
-{a=({a=b;);}
+{a=(x,{b=1);}
+---
+
+0:0  - 0:13   property_list
+0:0  - 0:13     value: dictionary
+0:0  - 0:1        "{"
+0:1  - 0:12       entry
+0:1  - 0:2          key: string
+0:1  - 0:2            string_content `a`
+0:2  - 0:3          "="
+0:3  - 0:11         value: array
+0:3  - 0:4            "("
+0:4  - 0:5            string
+0:4  - 0:5              string_content `x`
+0:5  - 0:6            ","
+0:6  - 0:10           discarded: dictionary
+0:6  - 0:7              "{"
+0:7  - 0:10             entry
+0:7  - 0:8                key: string
+0:7  - 0:8                  string_content `b`
+0:8  - 0:9                "="
+0:9  - 0:10               value: string
+0:9  - 0:10                 string_content `1`
+0:10 - 0:11           ")"
+0:11 - 0:12         ";"
+0:12 - 0:13       "}"
+
+==================
+A dictionary can end at the opening brace, key, equals sign or entry terminator
+==================
+{a=(({),({k),({k=),({a=b;));}
 ---
 
 (property_list
@@ -131,15 +162,147 @@ A closing parenthesis belongs to the array around an unfinished dictionary
       key: (string
         (string_content))
       value: (array
+        (array
+          discarded: (dictionary))
+        (array
+          discarded: (dictionary
+            (entry
+              key: (string
+                (string_content)))))
+        (array
+          discarded: (dictionary
+            (entry
+              key: (string
+                (string_content)))))
+        (array
+          discarded: (dictionary
+            (entry
+              key: (string
+                (string_content))
+              value: (string
+                (string_content)))))))))
+
+==================
+Only the direct array child is discarded along a chain of unfinished values
+==================
+{a=({k=(x,<);v={b=<aa//end
+);}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        discarded: (dictionary
+          (entry
+            key: (string
+              (string_content))
+            value: (array
+              (string
+                (string_content))
+              discarded: (data)))
+          (entry
+            key: (string
+              (string_content))
+            value: (dictionary
+              (entry
+                key: (string
+                  (string_content))
+                value: (data
+                  (hex_digits))
+                (line_comment
+                  (comment_text))))))))))
+
+==================
+Complete data stays an element and a discarded final nibble leaves the comment on the array
+:cst
+==================
+{a=(<>,<01 2 /*)*/);}
+---
+
+0:0  - 0:21   property_list
+0:0  - 0:21     value: dictionary
+0:0  - 0:1        "{"
+0:1  - 0:20       entry
+0:1  - 0:2          key: string
+0:1  - 0:2            string_content `a`
+0:2  - 0:3          "="
+0:3  - 0:19         value: array
+0:3  - 0:4            "("
+0:4  - 0:6            data
+0:4  - 0:5              "<"
+0:5  - 0:6              ">"
+0:6  - 0:7            ","
+0:7  - 0:12           discarded: data
+0:7  - 0:8              "<"
+0:8  - 0:10             hex_digits `01`
+0:11 - 0:12             hex_digits `2`
+0:13 - 0:18           block_comment
+0:13 - 0:15             "/*"
+0:15 - 0:16             comment_text `)`
+0:16 - 0:18             "*/"
+0:18 - 0:19           ")"
+0:19 - 0:20         ";"
+0:20 - 0:21       "}"
+
+==================
+Explicit closing delimiters and entry terminators preserve errors before them
+==================
+{a=(<0>,{b=1},{c=;);}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (data
+          (hex_digits)
+          issue: (syntax_issue
+            (invalid_syntax
+              (missing_hex_digit))))
         (dictionary
           (entry
             key: (string
               (string_content))
             value: (string
-              (string_content)))
+              (string_content))
+            issue: (syntax_issue
+              (invalid_syntax
+                (missing_entry_terminator)))))
+        discarded: (dictionary
+          (entry
+            key: (string
+              (string_content))
+            issue: (syntax_issue
+              (invalid_syntax
+                (missing_value)))))))))
+
+==================
+A missing comma prevents an unfinished value from forming a discarded tail
+==================
+{a=(x <00);}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (string
+          (string_content))
+        issue: (syntax_issue
+          (invalid_syntax
+            (missing_value_separator)))
+        (data
+          (hex_digits)
           issue: (syntax_issue
             (invalid_syntax
-              (missing_dictionary_close))))))))
+              (missing_data_close))))))))
 
 ==================
 The array keeps its comma across an unfinished entry and dictionary

@@ -256,6 +256,22 @@ static void test_odd_digit_runs_end_at_the_first_space(void) {
   assert(mock.mark == 3 && mock.offset == 4);
 }
 
+static void test_data_tail_lookahead_leaves_layout_for_the_parent(void) {
+  const int32_t tail[] = {' ', '/', '*', ')', '*', '/', '\v', ')', ';'};
+  const int32_t continued[] = {' ', '/', '*', ')', '*', '/', '0', ')'};
+  struct MockLexer mock;
+  bool valid[TOKEN_COUNT] = {false};
+  valid[INVALID_MISSING_HEX_DIGIT] = valid[DISCARD_END] = true;
+  init_mock_lexer(&mock, tail, COUNT(tail));
+  assert(scan(&mock.lexer, valid));
+  assert(mock.lexer.result_symbol == DISCARD_END);
+  assert(mock.mark == 0 && mock.offset == 8);
+  init_mock_lexer(&mock, continued, COUNT(continued));
+  assert(scan(&mock.lexer, valid));
+  assert(mock.lexer.result_symbol == INVALID_MISSING_HEX_DIGIT);
+  assert(mock.mark == 0 && mock.offset == 7);
+}
+
 static void
 test_surrogate_units_pair_into_one_character_or_fail_decoding(void) {
   const int32_t escaped_pair[] = {'\\', 0xD83D, 0xDE00, '"'};
@@ -297,6 +313,7 @@ int main(void) {
   test_multiline_lookahead_skips_escaped_quotes();
   test_quote_in_a_possible_comment_precedes_key_recovery();
   test_odd_digit_runs_end_at_the_first_space();
+  test_data_tail_lookahead_leaves_layout_for_the_parent();
   test_surrogate_units_pair_into_one_character_or_fail_decoding();
   return 0;
 }

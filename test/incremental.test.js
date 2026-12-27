@@ -66,6 +66,15 @@ test("a missing value changes outcome when its terminator disappears and returns
   ]);
 });
 
+test("an invalid character after an opening parenthesis follows a distant comma", () => {
+  checkHistory('=(;(#\n\n///*c*///;\n,\n}#*c*//*c*/\nx"(##"x""(', [
+    { startIndex: 14, deleteCount: 3 },
+    { startIndex: 29, deleteCount: 1 },
+    { startIndex: 30, insert: "}" },
+    { startIndex: 7, deleteCount: 1, insert: "(" },
+  ]);
+});
+
 for (const newline of ["\r", "\n", "\r\n"]) {
   test(`inserting equals after ${JSON.stringify(newline)} turns an unterminated value into the next key`, () => {
     const initial = `{a="b${newline}2;}`;
@@ -179,8 +188,55 @@ test("closing a string or data after edits changes its lexical boundary", () => 
   }
 });
 
+test("appending the array close at EOF resolves every missing part of a discarded dictionary", () => {
+  const open = "{a=({k=<0";
+  const closed = "{a=({k=<0);}";
+  const completed = assertIncrementalEqualsFresh(
+    open,
+    [{ byte: 9, deleteBytes: 0, insert: ");}" }],
+    closed,
+  );
+  assert.deepEqual(completed.issues, []);
+  const reopened = assertIncrementalEqualsFresh(
+    closed,
+    [{ byte: 9, deleteBytes: 3, insert: "" }],
+    open,
+  );
+  assert.deepEqual(reopened.issues, [
+    ["data", "incomplete_syntax", "missing_hex_digit", 9, 9],
+    ["data", "incomplete_syntax", "missing_data_close", 9, 9],
+    ["entry", "incomplete_syntax", "missing_entry_terminator", 9, 9],
+    ["dictionary", "incomplete_syntax", "missing_dictionary_close", 9, 9],
+    ["array", "incomplete_syntax", "missing_array_close", 9, 9],
+    ["entry", "incomplete_syntax", "missing_entry_terminator", 9, 9],
+    ["dictionary", "incomplete_syntax", "missing_dictionary_close", 9, 9],
+  ]);
+});
+
+for (const [tail, completion] of [
+  ["<0", "1>"],
+  ["{b=1", ";}"],
+  ["{b={c=<ab", ">;};}"],
+]) {
+  test(`completing and reopening ${tail} updates the array's discarded field`, () => {
+    const initial = `{a=(x,${tail});}`;
+    const startIndex = initial.indexOf(")");
+    const closed = checkHistory(initial, [{ startIndex, insert: completion }]);
+    const [array] = closed.descendantsOfType("array");
+    assert.equal(array.childForFieldName("discarded"), null);
+    assert.deepEqual(closed.descendantsOfType("syntax_issue"), []);
+    const reopened = checkHistory(closed.text, [
+      { startIndex, deleteCount: completion.length },
+    ]);
+    const [restored] = reopened.descendantsOfType("array");
+    assert.equal(restored.childForFieldName("discarded")?.text, tail);
+    assert.deepEqual(reopened.descendantsOfType("syntax_issue"), []);
+  });
+}
+
 for (const source of [
   '{a=(1564,"a,b",<0f bd>,{b=x;});}',
+  "{a=(x,{b=(<0 /*)*/);c=<ff//tail\n);}",
   "{ a=(x,; b=2; }",
   "// !$*UTF8*$!\n{a /* A */ = (b, /* B */); /**/ c;}",
   "{a='ab\\'cd\\n\\1234\\U0123x'; b=App.swift;}",

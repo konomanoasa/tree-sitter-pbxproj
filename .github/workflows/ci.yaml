@@ -23,7 +23,7 @@ jobs:
           node-version: 24.21.0
       - name: Set up Clang on Linux and macOS
         if: runner.os != 'Windows'
-        shell: sh
+        shell: bash
         run: printf 'CC=clang\nCXX=clang++\n' >>"$GITHUB_ENV"
       - uses: tree-sitter/setup-action@v2
         with:
@@ -53,7 +53,7 @@ jobs:
           rustup default stable
       - name: Set up build and query tools
         if: runner.os == 'macOS'
-        shell: sh
+        shell: bash
         run: |
           brew install ts_query_ls
           printf 'CFLAGS=-std=c17\nSDKROOT=%s\n' \
@@ -91,7 +91,7 @@ jobs:
         run: npm exec --call "node --test test/swift/build.test.js"
       - name: Validate queries
         if: runner.os == 'macOS'
-        shell: sh
+        shell: bash
         run: |
           npm run build:parser
           npm run check:queries
