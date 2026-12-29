@@ -1,23 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import Parser from "tree-sitter";
-import language from "../bindings/node/index.js";
-import { assertIncrementalEqualsFresh } from "./support/parser.js";
+import { snapshot } from "./support/cst.js";
+import { applyEdits, createParser, parse } from "./support/parser.js";
 
-function snapshot(node) {
-  return [
-    node.type,
-    node.isNamed,
-    node.isMissing,
-    node.startIndex,
-    node.endIndex,
-    node.startPosition,
-    node.endPosition,
-    node.children.map((child, index) => [
-      node.fieldNameForChild(index),
-      snapshot(child),
-    ]),
-  ];
+function assertIncrementalEqualsFresh(initial, edits, source) {
+  try {
+    assert.deepEqual(
+      applyEdits(initial, edits),
+      Buffer.from(source),
+      "edited input differs",
+    );
+    const fresh = parse(source);
+    const incremental = parse(initial, edits);
+    assert.equal(incremental.hasError, fresh.hasError, incremental.cst);
+    assert.deepEqual(incremental.nodes, fresh.nodes);
+    return incremental;
+  } catch (error) {
+    if (error instanceof Error)
+      error.message += `\n${JSON.stringify({ initial, edits, source })}`;
+    throw error;
+  }
 }
 
 function point(source, index) {
@@ -26,8 +28,7 @@ function point(source, index) {
 }
 
 function checkHistory(initial, edits) {
-  const parser = new Parser();
-  parser.setLanguage(language);
+  const parser = createParser();
   let source = initial;
   let tree = parser.parse(source);
   for (const { startIndex, deleteCount = 0, insert = "" } of edits) {

@@ -9,7 +9,7 @@ DATADIR ?= $(PREFIX)/share
 INCLUDEDIR ?= $(PREFIX)/include
 LIBDIR ?= $(PREFIX)/lib
 PCLIBDIR ?= $(LIBDIR)/pkgconfig
-TS ?= tree-sitter
+NODE ?= node
 
 BUILD := bindings/c/build
 OBJECTS := $(BUILD)/parser.o $(BUILD)/scanner.o
@@ -55,7 +55,8 @@ $(BUILD)/$(SHARED): $(OBJECTS)
 	$(CC) $(LDFLAGS) $(SHARED_FLAGS) $^ $(LDLIBS) -o $@
 
 $(PC): bindings/c/$(NAME).pc.in | $(BUILD)
-	sed -e 's|@PREFIX@|$(PREFIX)|g' \
+	sed -e 's|@PROJECT_NAME@|$(NAME)|g' \
+	    -e 's|@PREFIX@|$(PREFIX)|g' \
 	    -e 's|@LIBDIR@|$(LIBDIR)|g' \
 	    -e 's|@INCLUDEDIR@|$(INCLUDEDIR)|g' \
 	    -e 's|@DESCRIPTION@|$(DESCRIPTION)|g' \
@@ -91,4 +92,4 @@ clean:
 	$(RM) $(OBJECTS) $(STATIC) $(BUILD)/$(SHARED) $(BUILD)/$(SHARED).a $(PC)
 
 test:
-	$(TS) test
+	$(NODE) scripts/tree-sitter.js test-corpus --rebuild

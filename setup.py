@@ -18,7 +18,6 @@ setup(
                 "src/parser.c",
                 "src/scanner.c",
             ],
-            include_dirs=["src"],
             depends=[
                 "src/tokens.h",
                 "src/tree_sitter/alloc.h",

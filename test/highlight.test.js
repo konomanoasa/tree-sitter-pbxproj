@@ -5,6 +5,7 @@ import { after, test } from "node:test";
 import Parser from "tree-sitter";
 import language from "../bindings/node/index.js";
 import { createTreeSitter } from "../scripts/tree-sitter.js";
+import { createParser } from "./support/parser.js";
 
 const runner = createTreeSitter();
 after(() => runner.close());
@@ -267,8 +268,7 @@ for (const { name, source, captures } of finalCaptureCases) {
 }
 
 test("removing and restoring a value updates the final capture without changing the key", () => {
-  const parser = new Parser();
-  parser.setLanguage(language);
+  const parser = createParser();
   const query = new Parser.Query(language, language.HIGHLIGHTS_QUERY);
   function captures(tree) {
     const result = new Map();

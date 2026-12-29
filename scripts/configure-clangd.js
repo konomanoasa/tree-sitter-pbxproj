@@ -166,10 +166,11 @@ function pythonBindingCommand(clang) {
   );
   const { include, platinclude } = JSON.parse(stdout);
   const includes = [...new Set([include, platinclude])];
-  return cCommand(clang, "bindings/python/binding.c", [
-    "-Isrc",
-    ...includes.flatMap((path) => ["-I", path]),
-  ]);
+  return cCommand(
+    clang,
+    "bindings/python/binding.c",
+    includes.flatMap((path) => ["-I", path]),
+  );
 }
 
 export function configureClangd(clang) {
@@ -177,7 +178,6 @@ export function configureClangd(clang) {
     ...readCommands(configureCBinding()),
     nodeBindingCommand(),
     pythonBindingCommand(clang),
-    cCommand(clang, "bindings/go/scanner.c"),
     cCommand(clang, "test/scanner.test.c"),
   ];
   writeFileSync(

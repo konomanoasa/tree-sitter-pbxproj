@@ -10,6 +10,8 @@
 [Tree-sitter](https://tree-sitter.github.io/tree-sitter/) grammar for
 Xcode 27.3 project files.
 
+This grammar was written from scratch.
+
 ## Installation
 
 ```sh

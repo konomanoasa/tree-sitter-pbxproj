@@ -3,7 +3,7 @@
   "grammars": [
     {
       "name": "pbxproj",
-      "title": "PBXProj",
+      "title": "pbxproj",
       "scope": "source.pbxproj",
       "path": ".",
       "file-types": ["pbxproj"],

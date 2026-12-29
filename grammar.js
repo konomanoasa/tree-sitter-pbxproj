@@ -102,7 +102,6 @@ function missing($, part) {
   );
 }
 
-// Direct issues never share a repeat with nodes that own an `issue` field.
 function gap($, name, nodes = "_spacing") {
   return seq(optional($[nodes]), repeat($[`_${name}_gap_issue`]));
 }
@@ -410,7 +409,6 @@ export default grammar({
         ),
         choice(">", missing($, "data_close")),
       ),
-    // A decoding failure leaves the digit count of its neighbors open.
     _partial_digits: ($) =>
       seq(
         issue($, "invalid_encoding"),

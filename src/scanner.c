@@ -453,7 +453,6 @@ static bool scan_structure(
 
 static bool
 data_boundary(TSLexer *lexer, const bool *valid, unsigned fallback) {
-  // A comment belongs to the parent only if layout leads to the array close.
   lexer->mark_end(lexer);
   Lookahead probe = {lexer, 0, false};
   if (valid[DISCARD_END] && skip_spacing(&probe, valid) == ')')
