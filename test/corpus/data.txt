@@ -97,6 +97,43 @@ Comment delimiters are invalid inside data
         (hex_digits)))))
 
 ==================
+Characters whose UTF-16 units end in the code of a hexadecimal digit are data digits
+:cst
+==================
+{a=<0あ 𠑁>;b=<ぇİ>;}
+---
+
+0:0  - 0:26   property_list
+0:0  - 0:26     value: dictionary
+0:0  - 0:1        "{"
+0:1  - 0:15       entry
+0:1  - 0:2          key: string
+0:1  - 0:2            string_content `a`
+0:2  - 0:3          "="
+0:3  - 0:14         value: data
+0:3  - 0:4            "<"
+0:4  - 0:8            hex_digits `0あ`
+0:9  - 0:13           hex_digits `𠑁`
+0:13 - 0:14           ">"
+0:14 - 0:15         ";"
+0:15 - 0:25       entry
+0:15 - 0:16         key: string
+0:15 - 0:16           string_content `b`
+0:16 - 0:17         "="
+0:17 - 0:24         value: data
+0:17 - 0:18           "<"
+0:18 - 0:21           issue: syntax_issue
+0:18 - 0:21             invalid_syntax
+0:18 - 0:21               invalid_character `ぇ`
+0:21 - 0:23           hex_digits `İ`
+0:23 - 0:23           issue: syntax_issue
+0:23 - 0:23             invalid_syntax
+0:23 - 0:23               missing_hex_digit
+0:23 - 0:24           ">"
+0:24 - 0:25         ";"
+0:25 - 0:26       "}"
+
+==================
 An entry terminator remains outside unclosed data
 ==================
 {a=<0f;}

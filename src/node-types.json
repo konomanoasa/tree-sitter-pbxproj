@@ -208,6 +208,32 @@
     }
   },
   {
+    "type": "ignored_suffix",
+    "named": true,
+    "fields": {
+      "issue": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "syntax_issue",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "ignored_text",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "incomplete_syntax",
     "named": true,
     "fields": {},
@@ -215,6 +241,14 @@
       "multiple": false,
       "required": true,
       "types": [
+        {
+          "type": "invalid_character",
+          "named": true
+        },
+        {
+          "type": "invalid_key",
+          "named": true
+        },
         {
           "type": "missing_array_close",
           "named": true
@@ -262,6 +296,14 @@
         {
           "type": "missing_value_separator",
           "named": true
+        },
+        {
+          "type": "unexpected_separator",
+          "named": true
+        },
+        {
+          "type": "unexpected_value",
+          "named": true
         }
       ]
     }
@@ -303,10 +345,6 @@
         },
         {
           "type": "data",
-          "named": true
-        },
-        {
-          "type": "string",
           "named": true
         }
       ]
@@ -460,6 +498,14 @@
       "types": [
         {
           "type": "block_comment",
+          "named": true
+        },
+        {
+          "type": "entry",
+          "named": true
+        },
+        {
+          "type": "ignored_suffix",
           "named": true
         },
         {
@@ -650,6 +696,10 @@
   },
   {
     "type": "hex_digits",
+    "named": true
+  },
+  {
+    "type": "ignored_text",
     "named": true
   },
   {

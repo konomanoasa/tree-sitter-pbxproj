@@ -1,6 +1,7 @@
 const tokens = [
-  "word",
+  "bare_string",
   "bare_start",
+  "word",
   "gap_error_start",
   "bare_end",
   "entry_value_start",
@@ -23,22 +24,51 @@ const tokens = [
   "odd_hex_digits",
   "partial_hex_digits",
   "discard_end",
+  "blank_end",
+  "root_entry_start",
+  "ignored_start",
+  "ignored_text",
+  "unsettled",
 ];
 const rules = {};
 
-function defineOutcome(name, reason, outcome, source) {
-  rules[`_${name}_outcome`] = ($) => alias(source($), $[reason]);
-  rules[`_${name}_issue`] = ($) => alias($[`_${name}_outcome`], $[outcome]);
+function defineIssue(name, kinds, reason) {
+  for (const kind of kinds)
+    rules[`_${kind}_${name}_reason`] = ($) => reason($, kind);
+  rules[`_${name}_issue`] = ($) =>
+    choice(
+      ...kinds.map((kind) =>
+        alias($[`_${kind}_${name}_reason`], $[`${kind}_syntax`]),
+      ),
+    );
 }
 
-function defineIssue(name, reason, outcome, source) {
-  rules[`_${name}_source`] = source;
-  defineOutcome(name, reason, outcome, ($) => $[`_${name}_source`]);
+const outcomes = ["invalid", "incomplete"];
+
+function tokenIssue(name, reason, kinds = outcomes) {
+  tokens.push(...kinds.map((kind) => `${kind}_${name}`));
+  defineIssue(name, kinds, ($, kind) =>
+    alias($[`_${kind}_${name}`], $[reason]),
+  );
 }
 
-function tokenIssue(name, reason, outcome) {
-  tokens.push(name);
-  defineOutcome(name, reason, outcome, ($) => $[`_${name}`]);
+function separatorIssue(name, symbol) {
+  for (const kind of outcomes) {
+    tokens.push(`${kind}_${name}`);
+    rules[`_${kind}_${name}_symbol`] = ($) =>
+      alias($[`_${kind}_${name}`], symbol);
+  }
+  defineIssue(name, outcomes, ($, kind) =>
+    alias($[`_${kind}_${name}_symbol`], $.unexpected_separator),
+  );
+}
+
+function valueIssue(name, reason, source, kinds = outcomes) {
+  rules[`_${name}_value`] = source;
+  defineIssue(name, kinds, ($, kind) => {
+    const node = alias($[`_${name}_value`], $[reason]);
+    return kind === "invalid" ? node : seq($._unsettled, node);
+  });
 }
 
 function issue($, name) {
@@ -57,72 +87,57 @@ for (const part of [
   "dictionary_close",
   "array_close",
 ]) {
-  for (const kind of ["invalid", "incomplete"]) {
-    tokenIssue(`${kind}_missing_${part}`, `missing_${part}`, `${kind}_syntax`);
-  }
+  tokenIssue(`missing_${part}`, `missing_${part}`);
 }
-
+for (const part of ["value", "dictionary_close", "array_close"]) {
+  rules[`_missing_final_${part}_issue`] = ($) =>
+    alias($[`_incomplete_missing_${part}_reason`], $.incomplete_syntax);
+}
 for (const name of ["missing_string_close", "missing_escape_character"]) {
-  tokenIssue(`incomplete_${name}`, name, "incomplete_syntax");
+  tokenIssue(name, name, ["incomplete"]);
 }
-for (const [name, symbol] of [
-  ["leading_comma", ","],
-  ["extra_comma", ","],
-  ["extra_equals", "="],
-  ["extra_semicolon", ";"],
-]) {
-  tokens.push(name);
-  defineIssue(name, "unexpected_separator", "invalid_syntax", ($) =>
-    alias($[`_${name}`], symbol),
-  );
-}
+separatorIssue("leading_comma", ",");
+separatorIssue("extra_comma", ",");
+separatorIssue("extra_equals", "=");
+separatorIssue("extra_semicolon", ";");
 for (const name of [
   "stray_data_close",
   "stray_array_delimiter",
   "stray_dictionary_delimiter",
   "stray_equals",
+  "bare_character",
+  "data_character",
 ]) {
-  tokenIssue(name, "invalid_character", "invalid_syntax");
+  tokenIssue(name, "invalid_character");
 }
-defineIssue("extra_value", "unexpected_value", "invalid_syntax", ($) =>
-  value($, "root"),
-);
-defineIssue("invalid_root", "invalid_root", "invalid_syntax", ($) =>
-  choice($.string, $.data, $.array),
-);
-for (const context of ["bare", "data"]) {
-  tokenIssue(`invalid_${context}`, "invalid_character", "invalid_syntax");
-}
-tokenIssue("invalid_encoding", "invalid_encoding", "invalid_syntax");
+tokenIssue("encoding", "invalid_encoding", ["invalid"]);
+valueIssue("extra_value", "unexpected_value", ($) => value($, "root"));
+valueIssue("root", "invalid_root", ($) => choice($.data, $.array), ["invalid"]);
 
-function missing($, part) {
+const gaps = {};
+
+function defineGap(name, issues, nodes = "_spacing") {
+  gaps[name] = { issues, nodes };
+  rules[`_${name}_gap_issue`] = ($) =>
+    seq(gapIssue($, name), optional($[nodes]));
+}
+
+function gapIssue($, name) {
   return choice(
-    issue($, `invalid_missing_${part}`),
-    issue($, `incomplete_missing_${part}`),
+    issue($, "stray_data_close"),
+    $._invalid_run,
+    ...gaps[name].issues.map((id) => issue($, id)),
   );
 }
 
-function gap($, name, nodes = "_spacing") {
-  return seq(optional($[nodes]), repeat($[`_${name}_gap_issue`]));
-}
-
-function defineGap(name, issues, nodes = "_spacing") {
-  rules[`_${name}_gap_issue`] = ($) =>
-    seq(
-      choice(
-        issue($, "stray_data_close"),
-        $._invalid_run,
-        ...issues.map((id) => issue($, id)),
-      ),
-      optional($[nodes]),
-    );
+function gap($, name) {
+  return seq(optional($[gaps[name].nodes]), repeat($[`_${name}_gap_issue`]));
 }
 
 function close($, kind, nested) {
-  const part = `${kind}_close`;
   return choice(
     kind === "array" ? ")" : "}",
-    nested ? missing($, part) : issue($, `incomplete_missing_${part}`),
+    issue($, `missing_${nested ? "" : "final_"}${kind}_close`),
   );
 }
 
@@ -139,7 +154,25 @@ function value($, context) {
 }
 
 function entryEnd($) {
-  return choice(";", missing($, "entry_terminator"));
+  return choice(";", issue($, "missing_entry_terminator"));
+}
+
+function entryRest($, nested, end, tail) {
+  return seq(
+    gap($, nested ? "nested_entry" : "entry"),
+    choice(end, seq(choice("=", issue($, "missing_key_separator")), tail)),
+  );
+}
+
+function entry($, nested, end, tail) {
+  const invalidKey = issue($, nested ? "nested_entry_key" : "entry_key");
+  return choice(
+    seq(
+      choice(field("key", $.string), invalidKey),
+      entryRest($, nested, end, tail),
+    ),
+    seq(issue($, "missing_key"), "=", tail),
+  );
 }
 
 function unfinishedValue($, role) {
@@ -159,7 +192,6 @@ defineGap("trailing", [...documentIssues, "extra_value"]);
 
 for (const nested of [false, true]) {
   const name = (part) => (nested ? `nested_${part}` : part);
-  const invalidKey = name("invalid_key");
   const dictionaryContext = nested ? "both" : "dictionary";
   const entryIssues = nested ? [] : ["stray_array_delimiter"];
   const arrayIssues = [
@@ -176,7 +208,7 @@ for (const nested of [false, true]) {
   defineGap(name("array"), arrayIssues);
   defineGap(name("array_open"), [...arrayIssues, "leading_comma"]);
   defineGap(name("separator"), [...arrayIssues, "extra_comma"]);
-  defineIssue(invalidKey, "invalid_key", "invalid_syntax", ($) =>
+  valueIssue(name("entry_key"), "invalid_key", ($) =>
     nonString($, dictionaryContext),
   );
   rules[`_${name("entry_tail")}`] = ($) =>
@@ -188,43 +220,30 @@ for (const nested of [false, true]) {
           field("value", value($, dictionaryContext)),
           gap($, name("entry")),
         ),
-        missing($, "value"),
+        issue($, "missing_value"),
       ),
       entryEnd($),
     );
   rules[name("entry")] = ($) =>
-    choice(
-      seq(
-        choice(field("key", $.string), issue($, invalidKey)),
-        gap($, name("entry")),
-        choice(
-          entryEnd($),
-          seq(
-            choice("=", missing($, "key_separator")),
-            $[`_${name("entry_tail")}`],
-          ),
-        ),
-      ),
-      seq(missing($, "key"), "=", $[`_${name("entry_tail")}`]),
-    );
+    entry($, nested, entryEnd($), $[`_${name("entry_tail")}`]);
   rules[`_${name("dictionary_items")}`] = ($) =>
     repeat1(
       choice($._space, nested ? alias($.nested_entry, $.entry) : $.entry),
     );
   rules[name("dictionary")] = ($) =>
-    seq(
-      "{",
-      gap($, name("dictionary"), `_${name("dictionary_items")}`),
-      close($, "dictionary", nested),
-    );
+    seq("{", gap($, name("dictionary")), close($, "dictionary", nested));
   const element = `_${name("element")}`;
   rules[element] = ($) => value($, nested ? "both" : "array");
-  const item = ($) => seq($[element], gap($, name("array")));
   const separator = `_${name("separator")}`;
   rules[separator] = ($) => seq(",", gap($, name("separator")));
   rules[`_${name("next_item")}`] = ($) =>
-    seq(choice($[separator], missing($, "value_separator")), item($));
-  const items = ($) => seq(item($), repeat($[`_${name("next_item")}`]));
+    seq(
+      gap($, name("array")),
+      choice($[separator], issue($, "missing_value_separator")),
+      $[element],
+    );
+  const items = ($) =>
+    seq($[element], repeat($[`_${name("next_item")}`]), gap($, name("array")));
   rules[`_${name("array_start")}`] = ($) =>
     seq("(", gap($, name("array_open")));
   rules[name("array")] = ($) =>
@@ -263,7 +282,7 @@ for (const [name] of quotes) {
       );
     rules[`_${kind}_issue_part`] = ($) =>
       seq(
-        choice(issue($, "invalid_encoding"), $._incomplete_escape),
+        choice(issue($, "encoding"), $._incomplete_escape),
         optional($[`_${kind}_parts`]),
       );
   }
@@ -278,7 +297,7 @@ function quoted($, name, quote) {
     );
   return choice(
     seq(body(""), quote),
-    seq(body("unclosed_"), issue($, "incomplete_missing_string_close")),
+    seq(body("unclosed_"), issue($, "missing_string_close")),
   );
 }
 
@@ -288,23 +307,45 @@ export default grammar({
   externals: ($) => [...tokens.map((name) => $[`_${name}`]), $._error_sentinel],
   rules: {
     property_list: ($) =>
-      seq(
-        gap($, "document"),
-        choice(
-          field("value", $.dictionary),
-          issue($, "invalid_root"),
-          issue($, "incomplete_missing_value"),
+      choice(
+        seq($._spacing, $._blank_end),
+        seq(
+          gap($, "document"),
+          choice(
+            seq(
+              choice(
+                field("value", $.dictionary),
+                issue($, "root"),
+                issue($, "missing_final_value"),
+              ),
+              gap($, "trailing"),
+            ),
+            seq(
+              alias($.root_entry, $.entry),
+              repeat(choice($._space, alias($.root_entry, $.entry))),
+              optional($.ignored_suffix),
+            ),
+          ),
         ),
-        gap($, "trailing"),
+      ),
+    root_entry: ($) =>
+      seq(
+        $._root_entry_start,
+        field("key", $.string),
+        entryRest($, false, entryEnd($), $._entry_tail),
+      ),
+    ignored_suffix: ($) =>
+      seq(
+        $._ignored_start,
+        repeat1(
+          choice(alias($._ignored_text, $.ignored_text), issue($, "encoding")),
+        ),
       ),
     line_comment: ($) =>
       seq(
         alias($._line_start, "//"),
         repeat(
-          choice(
-            alias($._line_text, $.comment_text),
-            issue($, "invalid_encoding"),
-          ),
+          choice(alias($._line_text, $.comment_text), issue($, "encoding")),
         ),
         $._line_end,
       ),
@@ -312,10 +353,7 @@ export default grammar({
       seq(
         alias($._block_start, "/*"),
         repeat(
-          choice(
-            alias($._block_text, $.comment_text),
-            issue($, "invalid_encoding"),
-          ),
+          choice(alias($._block_text, $.comment_text), issue($, "encoding")),
         ),
         choice(alias($._block_end, "*/"), $._block_eof),
       ),
@@ -324,29 +362,28 @@ export default grammar({
     discarded_dictionary: ($) =>
       seq(
         "{",
+        optional(
+          seq(gap($, "nested_dictionary"), gapIssue($, "nested_dictionary")),
+        ),
         optional($._nested_dictionary_items),
         choice($._discard_end, alias($.discarded_entry, $.entry)),
       ),
     discarded_entry: ($) =>
+      entry($, true, $._discard_end, $._discarded_entry_tail),
+    _discarded_entry_tail: ($) =>
       seq(
-        field("key", $.string),
-        optional($._spacing),
+        gap($, "nested_entry_value"),
         choice(
           $._discard_end,
-          seq("=", optional($._spacing), $._discarded_entry_value),
-        ),
-      ),
-    _discarded_entry_value: ($) =>
-      choice(
-        $._discard_end,
-        seq(
-          $._entry_value_start,
-          choice(
-            unfinishedValue($, "value"),
-            seq(
-              field("value", value($, "both")),
-              optional($._spacing),
-              $._discard_end,
+          seq(
+            $._entry_value_start,
+            choice(
+              unfinishedValue($, "value"),
+              seq(
+                field("value", value($, "both")),
+                gap($, "nested_entry"),
+                $._discard_end,
+              ),
             ),
           ),
         ),
@@ -354,9 +391,10 @@ export default grammar({
     _invalid_run: ($) =>
       seq($._gap_error_start, repeat1($._bare_error), $._bare_end),
     _bare_error: ($) =>
-      choice(issue($, "invalid_bare"), issue($, "invalid_encoding")),
+      choice(issue($, "bare_character"), issue($, "encoding")),
     string: ($) =>
       choice(
+        alias($._bare_string, $.string_content),
         seq(
           $._bare_start,
           repeat1(choice(alias($._word, $.string_content), $._bare_error)),
@@ -367,10 +405,7 @@ export default grammar({
     _incomplete_escape: ($) =>
       seq(
         alias($._backslash, "\\"),
-        choice(
-          issue($, "incomplete_missing_escape_character"),
-          issue($, "invalid_encoding"),
-        ),
+        choice(issue($, "missing_escape_character"), issue($, "encoding")),
       ),
     octal_escape: ($) =>
       seq(alias($._octal_start, "\\"), alias($._octal_digits, $.octal_digits)),
@@ -379,43 +414,46 @@ export default grammar({
         alias($._unicode_start, "\\U"),
         choice(
           alias($._unicode_digits, $.hex_digits),
-          missing($, "unicode_digits"),
-          issue($, "invalid_encoding"),
+          issue($, "missing_unicode_digits"),
+          issue($, "encoding"),
         ),
       ),
     _data_bytes: ($) =>
       repeat1(choice(alias($._hex_digits, $.hex_digits), $._data_space)),
     _data_start: ($) => seq("<", optional($._data_bytes)),
+    _data_issue_part: ($) =>
+      seq(
+        choice(
+          $._odd_digits,
+          seq(
+            $._gap_error_start,
+            choice(issue($, "data_character"), $._partial_digits),
+          ),
+        ),
+        optional($._data_bytes),
+      ),
+    data: ($) =>
+      seq(
+        $._data_start,
+        repeat($._data_issue_part),
+        choice(">", issue($, "missing_data_close")),
+      ),
     discarded_data: ($) =>
       seq(
         $._data_start,
         optional(alias($._odd_hex_digits, $.hex_digits)),
         $._discard_end,
       ),
-    data: ($) =>
-      seq(
-        $._data_start,
-        repeat(
-          seq(
-            choice(
-              $._odd_digits,
-              seq(
-                $._gap_error_start,
-                choice(issue($, "invalid_data"), $._partial_digits),
-              ),
-            ),
-            optional($._data_bytes),
-          ),
-        ),
-        choice(">", missing($, "data_close")),
-      ),
     _partial_digits: ($) =>
       seq(
-        issue($, "invalid_encoding"),
+        issue($, "encoding"),
         optional(alias($._partial_hex_digits, $.hex_digits)),
       ),
     _odd_digits: ($) =>
-      seq(alias($._odd_hex_digits, $.hex_digits), missing($, "hex_digit")),
+      seq(
+        alias($._odd_hex_digits, $.hex_digits),
+        issue($, "missing_hex_digit"),
+      ),
     ...rules,
   },
 });

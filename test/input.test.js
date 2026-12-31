@@ -59,6 +59,14 @@ for (const { name, prefix, suffix, owner, text, unicode } of [
     text: "comment_text",
     unicode: true,
   },
+  {
+    name: "the ignored rest of a document",
+    prefix: "a;)b",
+    suffix: "cd",
+    owner: "ignored_suffix",
+    text: "ignored_text",
+    unicode: true,
+  },
 ]) {
   test(`NUL, BOM, U+FFFD and decoding failures keep distinct ranges inside ${name}`, () => {
     for (const bytes of [
@@ -119,31 +127,29 @@ for (const [prefix, owner] of [
   });
 }
 
-test("undecodable input alone does not establish a non-dictionary root", () => {
-  const expected = [
-    ["property_list", "invalid_syntax", "invalid_encoding", 0, 1],
-    ["property_list", "incomplete_syntax", "missing_value", 1, 1],
-  ];
-  const tree = parse(Buffer.from([0xff]));
-  assert.equal(tree.hasError, false, tree.cst);
-  assert.deepEqual(tree.issues, expected);
-  const parser = createParser();
-  for (const source of ["\uD800", "\uDC00"]) {
-    assert.deepEqual(utf16Issues(parser.parse(source).rootNode), expected);
-  }
-  assert.deepEqual(parse(Buffer.from([0xff, 0x61])).issues, [
-    ["property_list", "invalid_syntax", "invalid_root", 0, 2],
-    ["string", "invalid_syntax", "invalid_encoding", 0, 1],
-  ]);
-});
-
-test("an invalid character keeps the root position beside a decoding failure", () => {
+test("invalid characters and decoding failures alone leave the document without a value", () => {
   const tree = parse(Buffer.from([0x23, 0x20, 0xff]));
   assert.equal(tree.hasError, false, tree.cst);
   assert.deepEqual(tree.issues, [
-    ["property_list", "invalid_syntax", "invalid_root", 0, 1],
-    ["string", "invalid_syntax", "invalid_character", 0, 1],
+    ["property_list", "invalid_syntax", "invalid_character", 0, 1],
     ["property_list", "invalid_syntax", "invalid_encoding", 2, 3],
+    ["property_list", "incomplete_syntax", "missing_value", 3, 3],
+  ]);
+  const parser = createParser();
+  for (const source of ["\uD800", "\uDC00"]) {
+    assert.deepEqual(utf16Issues(parser.parse(source).rootNode), [
+      ["property_list", "invalid_syntax", "invalid_encoding", 0, 1],
+      ["property_list", "incomplete_syntax", "missing_value", 1, 1],
+    ]);
+  }
+});
+
+test("a decoding failure before a bare character belongs to the first key", () => {
+  const tree = parse(Buffer.from([0xff, 0x61]));
+  assert.equal(tree.hasError, false, tree.cst);
+  assert.deepEqual(tree.issues, [
+    ["string", "invalid_syntax", "invalid_encoding", 0, 1],
+    ["entry", "incomplete_syntax", "missing_entry_terminator", 2, 2],
   ]);
 });
 
@@ -209,6 +215,11 @@ for (const { name, source, expected } of [
     name: "a Unicode escape",
     source: '{a="\\U\uDC00";}',
     expected: [["unicode_escape", "invalid_syntax", "invalid_encoding", 6, 7]],
+  },
+  {
+    name: "the ignored rest of a document",
+    source: "a;\uD800\uD800b",
+    expected: [["ignored_suffix", "invalid_syntax", "invalid_encoding", 2, 4]],
   },
   {
     name: "the gap between entries",

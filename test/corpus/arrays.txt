@@ -282,6 +282,98 @@ Explicit closing delimiters and entry terminators preserve errors before them
                 (missing_value)))))))))
 
 ==================
+Problems inside a discarded dictionary stay in place without a missing end at the array close
+==================
+{a=(({# b==1),({;=1 #),({<00>),({b c));}
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (array
+          discarded: (dictionary
+            issue: (syntax_issue
+              (invalid_syntax
+                (invalid_character)))
+            (entry
+              key: (string
+                (string_content))
+              issue: (syntax_issue
+                (invalid_syntax
+                  (unexpected_separator)))
+              value: (string
+                (string_content)))))
+        (array
+          discarded: (dictionary
+            issue: (syntax_issue
+              (invalid_syntax
+                (unexpected_separator)))
+            (entry
+              issue: (syntax_issue
+                (invalid_syntax
+                  (missing_key)))
+              value: (string
+                (string_content))
+              issue: (syntax_issue
+                (invalid_syntax
+                  (invalid_character))))))
+        (array
+          discarded: (dictionary
+            (entry
+              issue: (syntax_issue
+                (invalid_syntax
+                  (invalid_key
+                    (data
+                      (hex_digits))))))))
+        (array
+          discarded: (dictionary
+            (entry
+              key: (string
+                (string_content))
+              issue: (syntax_issue
+                (invalid_syntax
+                  (missing_key_separator)))
+              value: (string
+                (string_content)))))))))
+
+==================
+A comment that ends the input after unfinished array data stays on the array
+==================
+{a=(x,<0 /*c*/
+---
+
+(property_list
+  value: (dictionary
+    (entry
+      key: (string
+        (string_content))
+      value: (array
+        (string
+          (string_content))
+        (data
+          (hex_digits)
+          issue: (syntax_issue
+            (incomplete_syntax
+              (missing_hex_digit)))
+          issue: (syntax_issue
+            (incomplete_syntax
+              (missing_data_close))))
+        (block_comment
+          (comment_text))
+        issue: (syntax_issue
+          (incomplete_syntax
+            (missing_array_close))))
+      issue: (syntax_issue
+        (incomplete_syntax
+          (missing_entry_terminator))))
+    issue: (syntax_issue
+      (incomplete_syntax
+        (missing_dictionary_close)))))
+
+==================
 A missing comma prevents an unfinished value from forming a discarded tail
 ==================
 {a=(x <00);}

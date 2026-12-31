@@ -89,9 +89,9 @@ for (const newline of ["\r", "\n", "\r\n"]) {
   });
 }
 
-for (const { name, open, suffix, before, after } of [
+for (const { name, open, suffix, before, after = [] } of [
   {
-    name: "reverses key recovery across a comment",
+    name: "closing a multiline string at EOF reverses key recovery across a comment",
     open: "{a='b\n/* note */=2;}",
     suffix: "';}",
     before: [
@@ -99,21 +99,24 @@ for (const { name, open, suffix, before, after } of [
       ["entry", "incomplete_syntax", "missing_entry_terminator", 3, 3],
       ["string", "incomplete_syntax", "missing_string_close", 5, 5],
     ],
-    after: [],
   },
   {
-    name: "moves an isolated invalid character out of the value position",
-    open: '{a=# "b\n=2;}',
+    name: "closing a multiline string at EOF moves an isolated invalid character out of the value position",
+    open: '{a=# > "b\n=2;}',
     suffix: '";}',
     before: [
       ["string", "invalid_syntax", "invalid_character", 3, 4],
-      ["entry", "incomplete_syntax", "missing_entry_terminator", 5, 5],
-      ["string", "incomplete_syntax", "missing_string_close", 7, 7],
+      ["entry", "invalid_syntax", "invalid_character", 5, 6],
+      ["entry", "incomplete_syntax", "missing_entry_terminator", 7, 7],
+      ["string", "incomplete_syntax", "missing_string_close", 9, 9],
     ],
-    after: [["entry", "invalid_syntax", "invalid_character", 3, 4]],
+    after: [
+      ["entry", "invalid_syntax", "invalid_character", 3, 4],
+      ["entry", "invalid_syntax", "invalid_character", 5, 6],
+    ],
   },
   {
-    name: "changes the required separator after a key but leaves it missing",
+    name: "closing a multiline string at EOF changes the required separator after a key but leaves it missing",
     open: '{a "b\n=2;}',
     suffix: '";}',
     before: [
@@ -123,7 +126,7 @@ for (const { name, open, suffix, before, after } of [
     after: [["entry", "invalid_syntax", "missing_key_separator", 3, 3]],
   },
   {
-    name: "absorbs incomplete entries, nested containers and data",
+    name: "closing a multiline string at EOF absorbs incomplete entries, nested containers and data",
     open: '{a="b\n; c=; =x; d y; e=(z q; f=<0; g=({h=1,2);}',
     suffix: '";}',
     before: [
@@ -138,10 +141,37 @@ for (const { name, open, suffix, before, after } of [
       ["entry", "incomplete_syntax", "missing_entry_terminator", 42, 42],
       ["dictionary", "incomplete_syntax", "missing_dictionary_close", 42, 42],
     ],
-    after: [],
   },
   {
-    name: "preserves an earlier missing semicolon and missing escape digits",
+    name: "closing a multiline string at EOF absorbs invalid characters, keys, separators and values",
+    open: '{a="b\n;#,(c)=1;;d==<g0>;}e',
+    suffix: '";}',
+    before: [
+      ["string", "incomplete_syntax", "missing_string_close", 5, 5],
+      ["dictionary", "incomplete_syntax", "invalid_character", 7, 8],
+      ["dictionary", "incomplete_syntax", "invalid_character", 8, 9],
+      ["entry", "incomplete_syntax", "invalid_key", 9, 12],
+      ["dictionary", "incomplete_syntax", "unexpected_separator", 15, 16],
+      ["entry", "incomplete_syntax", "unexpected_separator", 18, 19],
+      ["data", "incomplete_syntax", "invalid_character", 20, 21],
+      ["data", "incomplete_syntax", "missing_hex_digit", 22, 22],
+      ["property_list", "incomplete_syntax", "unexpected_value", 25, 26],
+    ],
+  },
+  {
+    name: "closing a multiline string at EOF preserves the invalid key around it",
+    open: '{(c,"x\nd)=#;}',
+    suffix: '")=1;}',
+    before: [
+      ["entry", "invalid_syntax", "invalid_key", 1, 9],
+      ["string", "incomplete_syntax", "missing_string_close", 6, 6],
+      ["array", "incomplete_syntax", "missing_value_separator", 7, 7],
+      ["string", "incomplete_syntax", "invalid_character", 10, 11],
+    ],
+    after: [["entry", "invalid_syntax", "invalid_key", 1, 15]],
+  },
+  {
+    name: "closing a multiline string at EOF preserves an earlier missing semicolon and missing escape digits",
     open: "{a=x \"b\n; c='\\U';}",
     suffix: '";}',
     before: [
@@ -154,8 +184,98 @@ for (const { name, open, suffix, before, after } of [
       ["unicode_escape", "invalid_syntax", "missing_unicode_digits", 15, 15],
     ],
   },
+  {
+    name: "closing a quote at EOF turns the ignored rest of a document into an entry",
+    open: '# a;\n"b\n} ',
+    suffix: '"=2',
+    before: [["property_list", "invalid_syntax", "invalid_character", 0, 1]],
+    after: [
+      ["property_list", "invalid_syntax", "invalid_character", 0, 1],
+      ["entry", "incomplete_syntax", "missing_entry_terminator", 13, 13],
+    ],
+  },
+  {
+    name: "a word at EOF only moves an invalid character behind the missing terminator",
+    open: "a=1 #",
+    suffix: "x",
+    before: [
+      ["entry", "invalid_syntax", "invalid_character", 4, 5],
+      ["entry", "incomplete_syntax", "missing_entry_terminator", 5, 5],
+    ],
+    after: [["entry", "invalid_syntax", "missing_entry_terminator", 4, 4]],
+  },
+  {
+    name: "a second slash at EOF turns a lone key into a comment",
+    open: "/",
+    suffix: "/",
+    before: [["entry", "incomplete_syntax", "missing_entry_terminator", 1, 1]],
+  },
+  {
+    name: "a second slash at EOF turns an extra value into a comment",
+    open: "{}/",
+    suffix: "/",
+    before: [["property_list", "incomplete_syntax", "unexpected_value", 2, 3]],
+  },
+  {
+    name: "a second slash at EOF leaves room for the terminator missing before it",
+    open: "{a=1 /",
+    suffix: "/\n;}",
+    before: [
+      ["entry", "incomplete_syntax", "missing_entry_terminator", 5, 5],
+      ["entry", "incomplete_syntax", "missing_entry_terminator", 6, 6],
+      ["dictionary", "incomplete_syntax", "missing_dictionary_close", 6, 6],
+    ],
+  },
+  {
+    name: "a second slash at EOF leaves room for the equals sign missing before it",
+    open: "{a /",
+    suffix: "/\n=1;}",
+    before: [
+      ["entry", "incomplete_syntax", "missing_key_separator", 3, 3],
+      ["entry", "incomplete_syntax", "missing_entry_terminator", 4, 4],
+      ["dictionary", "incomplete_syntax", "missing_dictionary_close", 4, 4],
+    ],
+  },
+  {
+    name: "a second slash at EOF leaves room for the comma missing before it",
+    open: "{a=(b /",
+    suffix: "/\n,);}",
+    before: [
+      ["array", "incomplete_syntax", "missing_value_separator", 6, 6],
+      ["array", "incomplete_syntax", "missing_array_close", 7, 7],
+      ["entry", "incomplete_syntax", "missing_entry_terminator", 7, 7],
+      ["dictionary", "incomplete_syntax", "missing_dictionary_close", 7, 7],
+    ],
+  },
+  {
+    name: "a second slash at EOF starts a comment after discarded data",
+    open: "{a=(b,<0 /",
+    suffix: "/\n);}",
+    before: [
+      ["data", "incomplete_syntax", "missing_hex_digit", 8, 8],
+      ["data", "incomplete_syntax", "invalid_character", 9, 10],
+      ["data", "incomplete_syntax", "missing_data_close", 10, 10],
+      ["array", "incomplete_syntax", "missing_array_close", 10, 10],
+      ["entry", "incomplete_syntax", "missing_entry_terminator", 10, 10],
+      ["dictionary", "incomplete_syntax", "missing_dictionary_close", 10, 10],
+    ],
+  },
+  {
+    name: "the array close at EOF resolves every missing part of a discarded dictionary",
+    open: "{a=({k=<0 /*c*/",
+    suffix: ");}",
+    before: [
+      ["data", "incomplete_syntax", "missing_hex_digit", 9, 9],
+      ["data", "incomplete_syntax", "missing_data_close", 10, 10],
+      ["entry", "incomplete_syntax", "missing_entry_terminator", 15, 15],
+      ["dictionary", "incomplete_syntax", "missing_dictionary_close", 15, 15],
+      ["array", "incomplete_syntax", "missing_array_close", 15, 15],
+      ["entry", "incomplete_syntax", "missing_entry_terminator", 15, 15],
+      ["dictionary", "incomplete_syntax", "missing_dictionary_close", 15, 15],
+    ],
+  },
 ]) {
-  test(`closing a multiline string at EOF ${name}`, () => {
+  test(name, () => {
     const closed = open + suffix;
     const byte = Buffer.byteLength(open);
     const completed = assertIncrementalEqualsFresh(
@@ -189,31 +309,6 @@ test("closing a string or data after edits changes its lexical boundary", () => 
   }
 });
 
-test("appending the array close at EOF resolves every missing part of a discarded dictionary", () => {
-  const open = "{a=({k=<0";
-  const closed = "{a=({k=<0);}";
-  const completed = assertIncrementalEqualsFresh(
-    open,
-    [{ byte: 9, deleteBytes: 0, insert: ");}" }],
-    closed,
-  );
-  assert.deepEqual(completed.issues, []);
-  const reopened = assertIncrementalEqualsFresh(
-    closed,
-    [{ byte: 9, deleteBytes: 3, insert: "" }],
-    open,
-  );
-  assert.deepEqual(reopened.issues, [
-    ["data", "incomplete_syntax", "missing_hex_digit", 9, 9],
-    ["data", "incomplete_syntax", "missing_data_close", 9, 9],
-    ["entry", "incomplete_syntax", "missing_entry_terminator", 9, 9],
-    ["dictionary", "incomplete_syntax", "missing_dictionary_close", 9, 9],
-    ["array", "incomplete_syntax", "missing_array_close", 9, 9],
-    ["entry", "incomplete_syntax", "missing_entry_terminator", 9, 9],
-    ["dictionary", "incomplete_syntax", "missing_dictionary_close", 9, 9],
-  ]);
-});
-
 for (const [tail, completion] of [
   ["<0", "1>"],
   ["{b=1", ";}"],
@@ -238,6 +333,8 @@ for (const [tail, completion] of [
 for (const source of [
   '{a=(1564,"a,b",<0f bd>,{b=x;});}',
   "{a=(x,{b=(<0 /*)*/);c=<ff//tail\n);}",
+  "{a=(x,{;b==<0 1);c=({# d e #);}",
+  "{a=<#あ#あ 0>;}",
   "{ a=(x,; b=2; }",
   "// !$*UTF8*$!\n{a /* A */ = (b, /* B */); /**/ c;}",
   "{a='ab\\'cd\\n\\1234\\U0123x'; b=App.swift;}",
@@ -251,6 +348,7 @@ for (const source of [
   "{a=b # =2; # c=,x>; d=_value;}",
   "({a=x,b)",
   '({a="x" = 2;},,ab_-c,)',
+  "/**/ a=b# c; /**/ 'd' {e=(f;};\n} g=(h);",
   '("x\r\n<ab!c> ,\0, "d")',
 ]) {
   test(`deleting and restoring every character agrees with a fresh parse of ${JSON.stringify(source)}`, () => {
@@ -397,6 +495,15 @@ for (const { name, initial, edit, after, expected } of [
     assert.deepEqual(updated.issues, expected);
   });
 }
+
+test("layout replacing the document needs no value", () => {
+  const root = checkHistory("{}", [
+    { startIndex: 0, deleteCount: 2, insert: "/**/" },
+    { startIndex: 0, deleteCount: 4, insert: "\n" },
+  ]);
+  assert.equal(root.childForFieldName("value"), null);
+  assert.deepEqual(root.descendantsOfType("syntax_issue"), []);
+});
 
 test("deleting the entire document restores the root issue at byte zero", () => {
   const root = checkHistory("", [

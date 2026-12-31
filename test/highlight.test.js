@@ -193,6 +193,16 @@ const finalCaptureCases = [
     ],
   },
   {
+    name: "the ignored rest of a document without outer braces is uncolored",
+    source: "a=1; ) b=2;",
+    captures: [
+      [0, 1, "property"],
+      [1, 2, "punctuation.delimiter"],
+      [2, 3, "string"],
+      [3, 4, "punctuation.delimiter"],
+    ],
+  },
+  {
     name: "a missing value leaves its delimiters and space intact",
     source: "{a= ;}",
     captures: [

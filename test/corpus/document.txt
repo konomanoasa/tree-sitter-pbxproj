@@ -1,13 +1,12 @@
 ==================
-Whitespace alone leaves an incomplete root
+Layout alone is accepted without a value
 ==================
-   
+ // note
 ---
 
 (property_list
-  issue: (syntax_issue
-    (incomplete_syntax
-      (missing_value))))
+  (line_comment
+    (comment_text)))
 
 ==================
 A second top-level value retains its children
@@ -81,18 +80,87 @@ Invalid text and a stray closer both precede the document value
   value: (dictionary))
 
 ==================
-A bare number remains a string inside the invalid root
+A string alone at the top level starts an entry without a terminator
 :cst
 ==================
 1564
 ---
 
 0:0 - 0:4   property_list
-0:0 - 0:4     issue: syntax_issue
-0:0 - 0:4       invalid_syntax
-0:0 - 0:4         invalid_root
-0:0 - 0:4           string
-0:0 - 0:4             string_content `1564`
+0:0 - 0:4     entry
+0:0 - 0:4       key: string
+0:0 - 0:4         string_content `1564`
+0:4 - 0:4       issue: syntax_issue
+0:4 - 0:4         incomplete_syntax
+0:4 - 0:4           missing_entry_terminator
+
+==================
+A document without outer braces owns its entries, comments and ignored rest
+:cst
+==================
+/*a*/b=1; /*c*/ 'd'; } // e
+---
+
+0:0  - 0:27   property_list
+0:0  - 0:5      block_comment
+0:0  - 0:2        "/*"
+0:2  - 0:3        comment_text `a`
+0:3  - 0:5        "*/"
+0:5  - 0:9      entry
+0:5  - 0:6        key: string
+0:5  - 0:6          string_content `b`
+0:6  - 0:7        "="
+0:7  - 0:8        value: string
+0:7  - 0:8          string_content `1`
+0:8  - 0:9        ";"
+0:10 - 0:15     block_comment
+0:10 - 0:12       "/*"
+0:12 - 0:13       comment_text `c`
+0:13 - 0:15       "*/"
+0:16 - 0:20     entry
+0:16 - 0:19       key: string
+0:16 - 0:17         "'"
+0:17 - 0:18         string_content `d`
+0:18 - 0:19         "'"
+0:19 - 0:20       ";"
+0:21 - 0:27     ignored_suffix
+0:21 - 0:27       ignored_text `} // e`
+
+==================
+An unclosed quote after the entries of a document without outer braces is ignored
+==================
+a;"b
+=c;
+---
+
+(property_list
+  (entry
+    key: (string
+      (string_content)))
+  (ignored_suffix
+    (ignored_text)))
+
+==================
+A closing brace ends open structures without its opening brace
+==================
+a=(b}
+---
+
+(property_list
+  (entry
+    key: (string
+      (string_content))
+    value: (array
+      (string
+        (string_content))
+      issue: (syntax_issue
+        (invalid_syntax
+          (missing_array_close))))
+    issue: (syntax_issue
+      (invalid_syntax
+        (missing_entry_terminator))))
+  (ignored_suffix
+    (ignored_text)))
 
 ==================
 Unknown references and duplicate keys keep their positions without diagnostics
