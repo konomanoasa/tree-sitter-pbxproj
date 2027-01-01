@@ -1,6 +1,6 @@
 [project]
 name = "konomanoasa-tree-sitter-pbxproj"
-version = "0.6.1"
+version = "0.6.2"
 description = "Tree-sitter grammar for pbxproj."
 readme = "README.md"
 license = "MIT"
